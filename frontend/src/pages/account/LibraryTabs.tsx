@@ -10,6 +10,7 @@ import { useNavigate } from "react-router";
 import { IconBookmark, IconClock, IconFilm, IconAlert } from "../../components/icons/icons";
 import { AppLink } from "../../components/layout/AppLink";
 import { api } from "../../lib/auth";
+import { t, useT } from "../../lib/i18n";
 import { relativeDate } from "./format";
 import { cachedShow, LibraryList, rememberProviders } from "./library-store";
 import { goToShow } from "./navigate-to-show";
@@ -29,7 +30,7 @@ function Poster({ item, cover = false }: { item: LibraryItem; cover?: boolean })
       </span>
     );
   return (
-    <img
+    <img referrerPolicy="no-referrer"
       src={poster}
       alt=""
       style={cover ? { width: "100%", height: "100%", objectFit: "cover" } : undefined}
@@ -43,6 +44,7 @@ function titleOf(item: LibraryItem): string {
 }
 
 function Empty({ icon, title, body, cta }: { icon: ReactNode; title: string; body: string; cta?: boolean }): JSX.Element {
+  useT();
   return (
     <div className="empty">
       <div className="empty-icon">{icon}</div>
@@ -50,7 +52,7 @@ function Empty({ icon, title, body, cta }: { icon: ReactNode; title: string; bod
       <p>{body}</p>
       {cta && (
         <AppLink to="/catalog" className="btn btn-primary">
-          Browse Catalog
+          {t("library.browseCatalog")}
         </AppLink>
       )}
     </div>
@@ -58,13 +60,14 @@ function Empty({ icon, title, body, cta }: { icon: ReactNode; title: string; bod
 }
 
 function LoadFailed({ label }: { label: string }): JSX.Element {
+  useT();
   return (
     <div className="empty">
       <div className="empty-icon">
         <IconAlert />
       </div>
-      <h3>Couldn&apos;t Load</h3>
-      <p>Failed to load {label}.</p>
+      <h3>{t("stats.couldntLoad")}</h3>
+      <p>{t("library.failed", { label: t(`library.label.${label}`) })}</p>
     </div>
   );
 }
@@ -113,11 +116,12 @@ function LoadMore({
   onClick: () => void;
   ids: { wrap: string; button: string; sentinel: string };
 }): JSX.Element {
+  useT();
   return (
     <>
       <div className="load-more" id={ids.wrap} style={{ display: exhausted ? "none" : "block" }}>
         <button className="btn btn-secondary" id={ids.button} onClick={onClick}>
-          Load More
+          {t("library.loadMore")}
         </button>
       </div>
       <Sentinel list={list} id={ids.sentinel} />
@@ -134,8 +138,8 @@ interface GridProps {
 }
 
 const GRID_COPY = {
-  wl: { title: "My Watchlist", endpoint: "/api/account/watchlist", removed: "Removed from watchlist.", label: "watchlist" },
-  fv: { title: "My Favorites", endpoint: "/api/account/favorites", removed: "Removed from favorites.", label: "favorites" },
+  wl: { title: "library.watchlistTitle", endpoint: "/api/account/watchlist", removed: "library.removedWatchlist", label: "watchlist" },
+  fv: { title: "library.favoritesTitle", endpoint: "/api/account/favorites", removed: "library.removedFavorites", label: "favorites" },
 } as const;
 
 /**
@@ -163,6 +167,7 @@ function useCommitOnChange(value: string, commit: () => void) {
 }
 
 export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
+  useT();
   const snap = useList(list);
   const navigate = useNavigate();
   const copy = GRID_COPY[kind];
@@ -212,7 +217,7 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
         list.data.filter((i) => !(i.provider === item.provider && i.show_id === item.show_id)),
         list.total !== null ? Math.max(0, list.total - 1) : null,
       );
-      toast(copy.removed);
+      toast(t(copy.removed));
       // The grid just got shorter — the sentinel may have risen into view.
       void list.fillViewport();
     } catch (err) {
@@ -225,11 +230,11 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
     <>
       <div className="section-head">
         <div>
-          <div className="section-title">{copy.title}</div>
+          <div className="section-title">{t(copy.title)}</div>
           <div className="section-sub" id={`${prefix}Subtitle`}>{subtitleFor(snap)}</div>
         </div>
         <AppLink to="/catalog" className="btn btn-secondary btn-sm">
-          + Add Shows
+          {t("library.addShows")}
         </AppLink>
       </div>
       <div className="filter-bar" id={`${prefix}FilterBar`}>
@@ -237,7 +242,7 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
           className={`field-input ${prefix}Filter`}
           id={`${prefix}Search`}
           type="text"
-          placeholder="Search by title…"
+          placeholder={t("library.searchByTitle")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           {...searchCommit}
@@ -251,7 +256,7 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
             apply(search, e.target.value, minRating);
           }}
         >
-          <option value="">All providers</option>
+          <option value="">{t("library.allProviders")}</option>
           {providerOptions.map((p) => (
             <option key={p} value={p}>
               {p}
@@ -267,17 +272,17 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
             apply(search, provider, e.target.value);
           }}
         >
-          <option value="">Any rating</option>
+          <option value="">{t("library.anyRating")}</option>
           <option value="9">9+</option>
           <option value="8">8+</option>
           <option value="7">7+</option>
           <option value="6">6+</option>
         </select>
         <button className="btn btn-secondary btn-sm" id={`${prefix}FilterBtn`} onClick={() => apply(search, provider, minRating)}>
-          Apply
+          {t("library.apply")}
         </button>
         <button className="btn btn-ghost btn-sm" id={`${prefix}FilterClearBtn`} onClick={clear}>
-          Clear
+          {t("library.clear")}
         </button>
       </div>
 
@@ -286,15 +291,15 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
           <LoadFailed label={copy.label} />
         ) : !snap.data.length && snap.filtered ? (
           snap.exhausted ? (
-            <Empty icon={<IconBookmark />} title="No Matches" body="Nothing in your watchlist is rated that high." />
+            <Empty icon={<IconBookmark />} title={t("library.noMatches")} body={t("library.noMatchesBody")} />
           ) : (
             <Loading />
           )
         ) : !snap.data.length ? (
           snap.loading ? (
-            <Loading label={`Loading ${copy.label}…`} />
+            <Loading label={t("library.loadingLabel", { label: t(`library.label.${copy.label}`) })} />
           ) : (
-            <Empty icon={<IconBookmark />} title="Nothing Saved Yet" body="Add shows from the catalog to see them here." cta />
+            <Empty icon={<IconBookmark />} title={t("library.nothingSaved")} body={t("library.nothingSavedBody")} cta />
           )
         ) : (
           <div className={kind === "wl" ? "watchlist-grid" : "favorites-grid"}>
@@ -310,7 +315,7 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
                   <span className={`${prefix}-provider-chip`}>{item.provider}</span>
                   <div
                     className={`${prefix}-remove`}
-                    title="Remove"
+                    title={t("library.remove")}
                     onClick={(e) => {
                       e.stopPropagation();
                       void remove(item);
@@ -321,7 +326,7 @@ export function LibraryGrid({ list, kind, toast }: GridProps): JSX.Element {
                 </div>
                 <div className={`${prefix}-info`}>
                   <div className={`${prefix}-title`}>{titleOf(item)}</div>
-                  <div className={`${prefix}-meta`}>Added {relativeDate(item.added_at)}</div>
+                  <div className={`${prefix}-meta`}>{t("library.added", { when: relativeDate(item.added_at) })}</div>
                 </div>
               </div>
             ))}
@@ -353,12 +358,12 @@ function subtitleFor(snap: {
   filtered: boolean;
   settled: boolean;
 }): string {
-  if (!snap.settled) return "Loading…";
+  if (!snap.settled) return t("common.loading");
   const n = snap.filtered ? snap.data.length : (snap.total ?? snap.data.length);
   const more = snap.filtered && !snap.exhausted ? "+" : "";
   return snap.filtered
-    ? `${n}${more} matching show${n !== 1 ? "s" : ""}`
-    : `${n} saved show${n !== 1 ? "s" : ""}`;
+    ? t("library.matching", { count: n, shown: `${n}${more}` })
+    : t("library.saved", { count: n });
 }
 
 /** The count on a tab button, by the same rule as the subtitle. */
@@ -378,6 +383,7 @@ function clean(filters: Record<string, string>): Record<string, string> {
 // ── History ──
 
 export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast }): JSX.Element {
+  useT();
   const snap = useList(list);
   const navigate = useNavigate();
   const providerOptions = useProviderOptions(list, snap.version);
@@ -404,11 +410,11 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
   }
 
   async function clearHistory(): Promise<void> {
-    if (!confirm("Clear your entire watch history?")) return;
+    if (!confirm(t("history.clearConfirm"))) return;
     try {
       await api("/api/account/history", { method: "DELETE" });
       list.clear();
-      toast("History cleared.");
+      toast(t("history.cleared"));
     } catch (err) {
       toast((err as Error).message, "error");
     }
@@ -430,7 +436,7 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
         list.data.filter((h) => !sameRow(h, item.provider, item.show_id, episode)),
         list.total !== null ? Math.max(0, list.total - 1) : null,
       );
-      toast("Removed from history.");
+      toast(t("history.removed"));
       void list.fillViewport();
     } catch (err) {
       toast((err as Error).message, "error");
@@ -451,7 +457,7 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
             : h,
         ),
       );
-      toast("Marked as complete.");
+      toast(t("history.markedComplete"));
     } catch (err) {
       toast((err as Error).message, "error");
     }
@@ -461,11 +467,11 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
     <>
       <div className="section-head">
         <div>
-          <div className="section-title">Watch History</div>
-          <div className="section-sub">Recently watched shows and episodes</div>
+          <div className="section-title">{t("history.title")}</div>
+          <div className="section-sub">{t("history.sub")}</div>
         </div>
         <button className="btn btn-ghost btn-sm" id="clearHistoryBtn" onClick={() => void clearHistory()}>
-          Clear All
+          {t("history.clearAll")}
         </button>
       </div>
       <div className="filter-bar" id="histFilterBar">
@@ -473,7 +479,7 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
           className="field-input histFilter"
           id="histSearch"
           type="text"
-          placeholder="Search by title…"
+          placeholder={t("library.searchByTitle")}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           {...searchCommit}
@@ -487,7 +493,7 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
             apply({ provider: e.target.value });
           }}
         >
-          <option value="">All providers</option>
+          <option value="">{t("library.allProviders")}</option>
           {providerOptions.map((p) => (
             <option key={p} value={p}>
               {p}
@@ -503,9 +509,9 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
             apply({ completed: e.target.value });
           }}
         >
-          <option value="">Any status</option>
-          <option value="true">Completed</option>
-          <option value="false">In progress</option>
+          <option value="">{t("history.anyStatus")}</option>
+          <option value="true">{t("history.completed")}</option>
+          <option value="false">{t("history.inProgress")}</option>
         </select>
         <input
           className="field-input histFilter"
@@ -528,10 +534,10 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
           }}
         />
         <button className="btn btn-secondary btn-sm" id="histFilterBtn" onClick={() => apply()}>
-          Apply
+          {t("library.apply")}
         </button>
         <button className="btn btn-ghost btn-sm" id="histFilterClearBtn" onClick={clearFilters}>
-          Clear
+          {t("library.clear")}
         </button>
       </div>
 
@@ -540,9 +546,9 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
           <LoadFailed label="history" />
         ) : !snap.data.length ? (
           snap.loading ? (
-            <Loading label="Loading history…" />
+            <Loading label={t("library.loadingLabel", { label: t("library.label.history") })} />
           ) : (
-            <Empty icon={<IconClock />} title="No History Yet" body="Start watching to see your progress here." cta />
+            <Empty icon={<IconClock />} title={t("history.empty")} body={t("history.emptyBody")} cta />
           )
         ) : (
           <div className="history-list">
@@ -551,7 +557,7 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
                 (item.progress_seconds ?? 0) > 0 && (item.duration_seconds ?? 0) > 0
                   ? Math.min(100, ((item.progress_seconds as number) / (item.duration_seconds as number)) * 100)
                   : 0;
-              const epLabel = item.episode_label ?? (item.episode_id ? `Ep. ${item.episode_id}` : null);
+              const epLabel = item.episode_label ?? (item.episode_id ? t("meta.episodeShort", { n: item.episode_id }) : null);
               return (
                 <div
                   key={`${item.provider}:${item.show_id}:${item.episode_id || ""}`}
@@ -574,12 +580,12 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
                   <div className="history-meta">
                     <div className="history-date">{relativeDate(item.watched_at)}</div>
                     <span className={`history-badge ${item.completed ? "done" : "prog"}`}>
-                      {item.completed ? "✓ Done" : "In progress"}
+                      {item.completed ? t("history.done") : t("history.inProgress")}
                     </span>
                   </div>
                   <button
                     className="btn btn-ghost btn-sm btn-icon history-complete"
-                    title="Mark as complete"
+                    title={t("history.markComplete")}
                     style={{ flexShrink: 0, marginLeft: 8 }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -590,7 +596,7 @@ export function HistoryTab({ list, toast }: { list: LibraryList; toast: Toast })
                   </button>
                   <button
                     className="btn btn-ghost btn-sm btn-icon history-remove"
-                    title="Remove"
+                    title={t("library.remove")}
                     style={{ flexShrink: 0, marginLeft: 8 }}
                     onClick={(e) => {
                       e.stopPropagation();

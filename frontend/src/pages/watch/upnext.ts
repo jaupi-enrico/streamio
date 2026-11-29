@@ -8,6 +8,7 @@
  * casting — the receiver draws its own.
  */
 import { fetchPublic } from "../../lib/auth";
+import { t } from "../../lib/i18n";
 import type { Preferences } from "../../lib/preferences";
 import { getSelectedProvider } from "../../lib/provider-selection";
 import type { EpisodeCard } from "./logic/episodes";
@@ -31,6 +32,7 @@ export interface UpNextHost {
   readonly showId: string;
   readonly showTitle: string;
   readonly showImdbId: string;
+  readonly showTmdbId: string;
   readonly showReleased: string;
   autoplayNextEnabled: boolean;
   /** The episode playing, if it is one. */
@@ -141,7 +143,7 @@ export class UpNext {
   }
 
   private showNextEpPrompt(nextEp: EpisodeCard): void {
-    this.store.set({ nextShown: true, nextLabel: `Next: S${nextEp.seasonNum}E${nextEp.episodeNum}` });
+    this.store.set({ nextShown: true, nextLabel: t("watch.nextUp", { season: nextEp.seasonNum, episode: nextEp.episodeNum }) });
     // Advances on its own unless the viewer answers first.
     clearTimeout(this.nextTimer);
     this.nextTimer = setTimeout(() => {
@@ -192,12 +194,18 @@ export class UpNext {
       return;
     }
 
-    // Show ids are opaque provider strings, never a TMDB id; only an IMDB id
-    // the title carries feeds the lookup.
-    const tmdbId = "";
+    // Show ids are opaque provider strings, never a TMDB id; the lookup uses
+    // the ids the title itself carries.
+    const tmdbId = host.showTmdbId;
     const imdbId = host.showImdbId;
     const year = host.showReleased ? new Date(host.showReleased).getFullYear() : "";
     this.introDbIds = { tmdbId: tmdbId ? Number(tmdbId) : null, imdbId, year: year || null };
+
+    // No id to look up (the server would answer 400) — nothing to fetch.
+    if (!tmdbId && !imdbId) {
+      this.introCache.set(cacheKey, null);
+      return;
+    }
 
     const ep = host.playbackType === "episode" ? host.currentEpisode() : undefined;
     if (host.playbackType === "episode" && !ep) {
@@ -250,7 +258,7 @@ export class UpNext {
 
   private showSkipSegment(match: ActiveSkipSegment): void {
     this.skipActive = match;
-    this.store.set({ skipShown: true, skipLabel: SKIP_SEGMENT_LABELS[match.type] || "Skip" });
+    this.store.set({ skipShown: true, skipLabel: SKIP_SEGMENT_LABELS[match.type] ? t(`watch.skip.${match.type}`) : t("watch.skip.generic") });
     // Credits and previews stay manual: skipping them ends the episode, which
     // is the autoplay preference's call, not this one's.
     if (this.host.prefs.auto_skip_intro && (match.type === "intro" || match.type === "recap")) this.skip();

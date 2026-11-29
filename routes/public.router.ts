@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { publicLimiter } from "../auth/rateLimit.js";
 import type { Redis } from "../database/redis.js";
 import type { WebPlatformHandler } from "../PlatformHandler.js";
-import { frontendAssets, renderAppIndex } from "./frontend-app.js";
+import { frontendAssets, renderAppIndex, renderTunnelWorker, tunnelReturnUrl } from "./frontend-app.js";
 import { createDetailsOgRenderer } from "./og-meta.js";
 
 type PublicPage =
@@ -75,6 +75,20 @@ export function createPublicRouter(redis: Redis, platformHandler: WebPlatformHan
             next(err);
         }
     };
+
+    // Sends navigations on a dead tunnel hostname back through APP_URL — see
+    // tunnelReturnUrl() in frontend-app.ts. At the root so its scope covers
+    // every page; 404 on an install whose hostname doesn't move, which also
+    // makes the browser drop a copy installed before REDIRECT_URL was unset.
+    router.get("/tunnel-sw.js", limit, (_req, res) => {
+        const entryUrl = tunnelReturnUrl();
+        if (!entryUrl) {
+            res.status(404).type("text/plain").send("Not found");
+            return;
+        }
+        res.setHeader("Cache-Control", "no-cache");
+        res.type("text/javascript").send(renderTunnelWorker(entryUrl));
+    });
 
     router.get("/", limit, page("home"));
 

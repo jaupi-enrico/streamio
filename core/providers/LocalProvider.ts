@@ -143,20 +143,29 @@ const PAGE_SIZE = 24;
  * error — "not ready" and "nothing to play" look the same to a client either
  * way.
  */
+/** The variant slug this provider registers under (its wire identity). */
+export const LOCAL_PROVIDER_SLUG = "local";
+
 export class LocalProvider
   extends Provider
   implements GenreCapableProvider, PlayableOwnershipProvider
 {
   constructor(private db: Database) {
-    super("local", "", "en");
+    super(LOCAL_PROVIDER_SLUG, "", "en");
   }
 
   // ------------------------------------------------------------------
   // Mapping
   // ------------------------------------------------------------------
 
+  /** The ids a title carries that lookups elsewhere (intro segments) key off. */
+  private withExternalIds<T extends { details?: unknown }>(item: T, row: LocalTitleRow): T {
+    if (row.tmdb_id) item.details = { ...(item.details as object | undefined), externalIds: { tmdb: row.tmdb_id } };
+    return item;
+  }
+
   private toMovie(row: LocalTitleRow): Movie {
-    return new Movie(
+    return this.withExternalIds(new Movie(
       localMovieId(row.id),
       row.title,
       row.overview,
@@ -175,11 +184,11 @@ export class LocalProvider
       [],
       false,
       row.adult === true,
-    );
+    ), row);
   }
 
   private toTvShow(row: LocalTitleRow, seasons: Season[] = []): TvShow {
-    return new TvShow(
+    return this.withExternalIds(new TvShow(
       localTvId(row.id),
       row.title,
       row.overview,
@@ -199,7 +208,7 @@ export class LocalProvider
       [],
       false,
       row.adult === true,
-    );
+    ), row);
   }
 
   private toSeason(row: LocalSeasonRow, tvShow: TvShow | null): Season {
@@ -245,7 +254,27 @@ export class LocalProvider
       `SELECT * FROM local_titles ORDER BY created_at DESC LIMIT 50`,
     );
     if (!rows.length) return [];
-    return [new Category("Recently added", rows.map((r) => this.toItem(r)))];
+    const categories = [new Category("Recently added", rows.map((r) => this.toItem(r)))];
+
+    // Admin-curated collections follow, in the order the admin set. An empty
+    // one is skipped — a row with nothing in it is just a heading.
+    const collected = await this.db.all<LocalTitleRow & { collection_id: string; collection_name: string }>(
+      `SELECT t.*, c.id AS collection_id, c.name AS collection_name
+         FROM local_collections c
+         JOIN local_collection_items ci ON ci.collection_id = c.id
+         JOIN local_titles t ON t.id = ci.title_id
+        ORDER BY c.position, c.created_at, ci.position`,
+    );
+    const byCollection = new Map<string, { name: string; rows: LocalTitleRow[] }>();
+    for (const row of collected) {
+      const group = byCollection.get(row.collection_id) ?? { name: row.collection_name, rows: [] };
+      group.rows.push(row);
+      byCollection.set(row.collection_id, group);
+    }
+    for (const { name, rows: titles } of byCollection.values()) {
+      categories.push(new Category(name, titles.map((r) => this.toItem(r))));
+    }
+    return categories;
   }
 
   public override async search(query: string, page: number = 1): Promise<(Movie | TvShow)[]> {

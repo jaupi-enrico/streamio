@@ -174,6 +174,8 @@ function fetchWithToken(url: string, options: ApiOptions, token: string): Promis
   // be JSON.stringify'd.
   const isFormData = options.body instanceof FormData;
   const body = options.body;
+  // Binary bodies (a picked file's bytes) go through untouched, like a string.
+  const isBinary = body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body);
   return fetch(apiUrl(url), {
     ...options,
     credentials: "include",
@@ -183,7 +185,7 @@ function fetchWithToken(url: string, options: ApiOptions, token: string): Promis
       Authorization: `Bearer ${token}`,
     },
     body:
-      isFormData || typeof body === "string"
+      isFormData || isBinary || typeof body === "string"
         ? (body as BodyInit)
         : body
           ? JSON.stringify(body)

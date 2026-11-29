@@ -88,6 +88,11 @@ export async function hydrateShowCache(items: { provider: string; show_id: strin
   );
 }
 
+/** Whether the server refused this title as 18+ (so a list shouldn't show it). */
+export function isGated(item: { provider: string; show_id: string }): boolean {
+  return showCache.get(showKey(item.provider, item.show_id)) === GATED;
+}
+
 /** Drops entries the server refused as 18+ — see GATED. */
 function withoutGated<T extends { provider: string; show_id: string }>(items: T[]): T[] {
   return items.filter((i) => showCache.get(showKey(i.provider, i.show_id)) !== GATED);

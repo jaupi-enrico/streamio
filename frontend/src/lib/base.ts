@@ -16,6 +16,12 @@ export interface StreamioConfig {
   prefix: string;
   /** Always "" on the live site. */
   mount: string;
+  /**
+   * The stable address (APP_URL) to send a dead tunnel hostname's navigations
+   * back to, or null on an install whose hostname doesn't move. See
+   * `lib/tunnel-return.ts`.
+   */
+  entryUrl: string | null;
 }
 
 declare global {
@@ -33,7 +39,18 @@ function readConfig(): StreamioConfig {
   return {
     prefix: trimSlash(raw.prefix),
     mount: trimSlash(raw.mount),
+    entryUrl: readEntryUrl(raw.entryUrl),
   };
+}
+
+function readEntryUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? trimSlash(value) : null;
+  } catch {
+    return null;
+  }
 }
 
 export const config: StreamioConfig = readConfig();

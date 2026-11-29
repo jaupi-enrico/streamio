@@ -4,6 +4,10 @@ import crypto from "node:crypto";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
 import { SettingsService } from "../services/settings.service.js";
+import { RegistrationService } from "../services/registration.service.js";
+import { AuditService, auditMutations } from "../services/audit.service.js";
+import { metricsSummary } from "../services/metrics.service.js";
+import { isRegistrationMode } from "../auth/invites.js";
 import { requireAuth, createRequireAdmin } from "../auth/middleware.js";
 import { adminLimiter } from "../auth/rateLimit.js";
 import type { Redis } from "../database/redis.js";
@@ -23,11 +27,76 @@ export function createSettingsRouter(
 ): Router {
   const router = Router();
   const service = new SettingsService(db);
+  const registration = new RegistrationService(db);
+  const audit = new AuditService(db);
 
   // All settings routes are server-wide config — admin only. Admin means an
   // ADMIN_EMAILS address whose *verification* has been completed; see
   // createRequireAdmin.
   router.use(requireAuth, createRequireAdmin(db), adminLimiter(redis));
+  router.use(auditMutations(audit, "settings"));
+
+  // ── Audit log and metrics (read-only views for the admin page) ──
+
+  router.get("/audit", async (req: Request, res: Response) => {
+    const limit = Number(req.query.limit) || 50;
+    const before = req.query.before === undefined ? undefined : Number(req.query.before);
+    if (before !== undefined && !Number.isSafeInteger(before)) {
+      res.status(400).json({ error: "before must be an entry id." });
+      return;
+    }
+    const prefix = typeof req.query.action === "string" && /^[a-z0-9_.-]{1,40}$/i.test(req.query.action) ? req.query.action : undefined;
+    res.json(await audit.list({ limit, before, actionPrefix: prefix }));
+  });
+
+  router.get("/metrics/summary", async (_req: Request, res: Response) => {
+    res.json({ ...(await metricsSummary()), scrapeEnabled: Boolean(process.env.METRICS_TOKEN?.trim()) });
+  });
+
+  // ── Registration policy and invites ─────────────────────────
+
+  router.get("/registration", async (_req: Request, res: Response) => {
+    res.json({ mode: await registration.getMode() });
+  });
+
+  router.put("/registration", async (req: Request, res: Response) => {
+    if (!isRegistrationMode(req.body?.mode)) {
+      res.status(400).json({ error: "mode must be one of open, invite, closed." });
+      return;
+    }
+    await registration.setMode(req.body.mode);
+    res.json({ mode: req.body.mode });
+  });
+
+  router.get("/invites", async (_req: Request, res: Response) => {
+    res.json(await registration.listInvites());
+  });
+
+  router.post("/invites", async (req: Request, res: Response) => {
+    const maxUses = req.body?.maxUses === undefined ? 1 : Number(req.body.maxUses);
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 1000) {
+      res.status(400).json({ error: "maxUses must be a whole number from 1 to 1000." });
+      return;
+    }
+    const days = req.body?.expiresInDays;
+    const expiresInDays = days === undefined || days === null || days === "" ? null : Number(days);
+    if (expiresInDays !== null && (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 3650)) {
+      res.status(400).json({ error: "expiresInDays must be a whole number from 1 to 3650, or left empty." });
+      return;
+    }
+    const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 120) || null : null;
+    const invite = await registration.createInvite(req.user!.email, { maxUses, expiresInDays, note });
+    res.status(201).json(invite);
+  });
+
+  router.delete("/invites/:id", async (req: Request, res: Response) => {
+    const id = Array.isArray(req.params.id) ? req.params.id[0]! : req.params.id!;
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !(await registration.revokeInvite(id))) {
+      res.status(404).json({ error: "Invite not found." });
+      return;
+    }
+    res.json({ message: "Invite revoked." });
+  });
 
   // ── Hosting points ─────────────────────────────────────────
 

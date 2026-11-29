@@ -30,6 +30,11 @@ export class Database {
     await this.pool.end();
   }
 
+  /** Pool occupancy, for the metrics endpoint. */
+  poolStats(): { total: number; idle: number; waiting: number } {
+    return { total: this.pool.totalCount, idle: this.pool.idleCount, waiting: this.pool.waitingCount };
+  }
+
   /**
    * Runs `fn` against a single pooled connection. Needed for anything that
    * is session-scoped rather than statement-scoped — notably advisory locks,

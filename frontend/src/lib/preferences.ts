@@ -18,7 +18,8 @@
  *    because page stylesheets are scoped to `:root[data-page=…]`
  *    (build/scope-page-css.ts) and would otherwise outrank it.
  */
-import { ensureSessionQuietly, fetchPublic, getAccessToken } from "./auth";
+import { resolveLocale, setLocale } from "./i18n";
+import { ensureSessionQuietly, fetchPublic, getAccessToken, refreshAccessToken } from "./auth";
 
 /** localStorage key of the cached values — also cleared by auth.ts logout(). */
 export const PREFS_CACHE_KEY = "streamio.prefs";
@@ -56,6 +57,25 @@ const LANGUAGE_OPTIONS: PreferenceOption[] = [
 ];
 
 export const PREFERENCE_GROUPS: PreferenceGroup[] = [
+  {
+    title: "Language",
+    items: [
+      {
+        key: "language",
+        label: "Language",
+        desc: "The language of menus and labels. Titles and descriptions come from their source and aren't translated.",
+        type: "select",
+        default: "en",
+        options: [
+          { value: "auto", label: "Browser language" },
+          { value: "en", label: "English" },
+          { value: "it", label: "Italiano" },
+          { value: "es", label: "Español" },
+          { value: "fr", label: "Français" },
+        ],
+      },
+    ],
+  },
   {
     title: "Playback",
     items: [
@@ -120,6 +140,19 @@ export const PREFERENCE_GROUPS: PreferenceGroup[] = [
         ],
       },
       {
+        key: "max_auto_quality",
+        label: "Maximum automatic quality",
+        desc: "Caps what Auto will pick, to save data. You can still choose a higher quality by hand while watching.",
+        type: "select",
+        default: "auto",
+        options: [
+          { value: "auto", label: "Unlimited" },
+          { value: "1080", label: "1080p" },
+          { value: "720", label: "720p" },
+          { value: "480", label: "480p (data saver)" },
+        ],
+      },
+      {
         key: "subtitles",
         label: "Subtitles on by default",
         type: "bool",
@@ -129,6 +162,14 @@ export const PREFERENCE_GROUPS: PreferenceGroup[] = [
         key: "preferred_lang",
         label: "Subtitle language",
         desc: "Preferred track when a title has several.",
+        type: "select",
+        default: "",
+        options: LANGUAGE_OPTIONS,
+      },
+      {
+        key: "preferred_audio_lang",
+        label: "Audio language",
+        desc: "Preferred audio track when a title has several. Leave unset to use the file's own default.",
         type: "select",
         default: "",
         options: LANGUAGE_OPTIONS,
@@ -317,9 +358,12 @@ export interface Preferences {
   auto_skip_intro: boolean;
   resume_playback: boolean;
   playback_speed: number;
+  language: string;
   default_quality: string;
+  max_auto_quality: string;
   subtitles: boolean;
   preferred_lang: string;
+  preferred_audio_lang: string;
   episode_layout: string;
   hide_spoilers: boolean;
   show_continue_watching: boolean;
@@ -445,7 +489,14 @@ export async function loadPreferences(): Promise<Preferences> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LOAD_TIMEOUT_MS);
   try {
-    const res = await fetchPublic("/api/account/preferences", { signal: controller.signal });
+    let res = await fetchPublic("/api/account/preferences", { signal: controller.signal });
+    // The access token lasts 15 minutes, and a reload after that sends an
+    // expired one: without a refresh the stored preferences (language, text
+    // size…) would silently not load until some other call happened to renew
+    // the session. One quiet refresh and retry; a failure just keeps the cache.
+    if (res.status === 401 && (await refreshAccessToken())) {
+      res = await fetchPublic("/api/account/preferences", { signal: controller.signal });
+    }
     if (res.ok) {
       const raw: unknown = await res.json();
       if (raw && typeof raw === "object") writeCache(raw as Record<string, unknown>);
@@ -528,6 +579,9 @@ export function accessibilityCss(prefs: Preferences): string {
 /** Effects that apply to every page rather than to one feature. */
 export function applyGlobalPreferences(prefs: Preferences): void {
   const root = document.documentElement;
+  // The language follows the preference: from the cache on first paint, then
+  // again whenever it is saved or the server's copy arrives.
+  void setLocale(resolveLocale(prefs.language));
   root.classList.toggle("reduce-motion", prefs.reduce_motion);
   root.classList.toggle("high-contrast", prefs.high_contrast);
 

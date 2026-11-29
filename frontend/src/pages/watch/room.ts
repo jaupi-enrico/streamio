@@ -14,6 +14,7 @@ import { getSelectedProvider, setSelectedProvider } from "../../lib/provider-sel
 import type { EpisodeCard } from "./logic/episodes";
 import { RoomConnection, type RoomMember, type RoomMessage, type RoomState } from "./room-connection";
 import { Store } from "./store";
+import { t } from "../../lib/i18n";
 
 /** What room sync needs from the page's session. */
 export interface RoomHost {
@@ -253,11 +254,11 @@ export class RoomSync {
     conn.on("state_update", (msg) => void this.applyRoomState(msg.state));
     conn.on("presence", (msg) => this.store.set({ members: msg.members || [], ownerId: msg.ownerId ?? null }));
     conn.on("closed", () => {
-      this.showToast("The watch party was closed.");
+      this.showToast(t("watch.room.wasClosed"));
       this.conn = null;
       this.resetRoom();
     });
-    conn.on("error", (msg: RoomMessage) => this.showToast(msg?.message || "Room error."));
+    conn.on("error", (msg: RoomMessage) => this.showToast(msg?.message || t("watch.room.error")));
     conn.connect();
 
     clearInterval(this.heartbeat);
@@ -301,9 +302,9 @@ export class RoomSync {
       this.setRoomUrlParam(room.code);
       this.connectRoom(room.code);
       this.store.set({ panelOpen: true });
-      this.showToast("Watch party started — share the code!");
+      this.showToast(t("watch.room.started"));
     } catch (err) {
-      this.showToast("Could not start watch party: " + (err as Error).message);
+      this.showToast(t("watch.room.startFailed", { error: (err as Error).message }));
     }
   }
 
@@ -319,25 +320,25 @@ export class RoomSync {
     this.conn?.close();
     this.conn = null;
     this.resetRoom();
-    this.showToast("Left the watch party.");
+    this.showToast(t("watch.room.left"));
   }
 
   /** Owner only: ends the party for everyone, where leaving hands ownership on. */
   async closeWatchParty(): Promise<void> {
     const code = this.code;
     if (!code) return;
-    if (!window.confirm("Close this watch party for everyone?")) return;
+    if (!window.confirm(t("rooms.closeConfirm"))) return;
     try {
       await api(`/api/rooms/${encodeURIComponent(code)}`, { method: "DELETE" });
     } catch (err) {
-      this.showToast("Could not close watch party: " + (err as Error).message);
+      this.showToast(t("watch.room.closeFailed", { error: (err as Error).message }));
       return;
     }
     if (this.disposed) return;
     this.conn?.close();
     this.conn = null;
     this.resetRoom();
-    this.showToast("Watch party closed.");
+    this.showToast(t("watch.room.closed"));
   }
 
   /**
@@ -350,7 +351,7 @@ export class RoomSync {
     const code = new URLSearchParams(window.location.search).get("room");
     if (!code) return;
     if (!getAccessToken()) {
-      this.showToast("Log in to join the watch party.");
+      this.showToast(t("watch.room.loginToJoin"));
       return;
     }
     try {
@@ -371,7 +372,7 @@ export class RoomSync {
       this.applyingRemoteState = true;
       this.connectRoom(room.code);
     } catch (err) {
-      this.showToast("Could not join watch party: " + ((err as Error)?.message || "room not found"));
+      this.showToast(t("watch.room.joinFailed", { error: (err as Error)?.message || t("watch.room.notFound") }));
     }
   }
 

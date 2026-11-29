@@ -19,6 +19,9 @@ import {
   deviceClaimLimiter,
 } from "../auth/rateLimit.js";
 import { requireAuth } from "../auth/middleware.js";
+import { RegistrationError } from "../auth/invites.js";
+import { RegistrationService } from "../services/registration.service.js";
+import { AuditService } from "../services/audit.service.js";
 import {
   DEVICE_APPROVED_TTL_SECONDS,
   DEVICE_CODE_TTL_SECONDS,
@@ -39,7 +42,7 @@ const OAUTH_PROVIDERS: OAuthProvider[] = ["google", "discord"];
 // Pending OAuth states (in-memory; fine for single-instance — use Redis for multi-instance)
 const pendingStates = new Map<
   string,
-  { provider: OAuthProvider; redirectUri: string | null; redirect: string | null }
+  { provider: OAuthProvider; redirectUri: string | null; redirect: string | null; invite: string | null }
 >();
 
 // Where /login should send the browser after the round trip (mirrors the
@@ -232,13 +235,15 @@ function handoffKey(code: string): string {
 export function createAuthRouter(db: Database, redis: Redis): Router {
   const router  = Router();
   const service = new AccountService(db, redis);
+  const registration = new RegistrationService(db);
+  const audit = new AuditService(db);
 
   // ── POST /api/auth/register ───────────────────────────────
   router.post(
     "/register",
     registerLimiter(redis),
     async (req: Request, res: Response) => {
-      const { email, password, display_name } = req.body;
+      const { email, password, display_name, invite_code } = req.body;
 
       if (!email || !password) {
         res.status(400).json({ error: "email and password are required." });
@@ -249,14 +254,33 @@ export function createAuthRouter(db: Database, redis: Redis): Router {
         return;
       }
 
+      // Before anything is created: closed, or invite-only without a good code.
+      // In invite mode this also takes the code's use, which is given back below
+      // if the account then can't be made.
+      let grant;
+      try {
+        grant = await registration.authorize(invite_code);
+      } catch (err) {
+        if (err instanceof RegistrationError) {
+          res.status(403).json({ error: err.message, code: err.code });
+          return;
+        }
+        throw err;
+      }
+
       try {
         const user = await service.register(email, password, display_name);
+        await registration.recordRedemption(grant, user.id).catch(() => {});
+        void audit.record({ id: user.id, email: user.email, ip: req.ip }, "user.register", { type: "user", id: user.id }, {
+          withInvite: grant.inviteId !== null,
+        });
 
         const refreshToken = await service.createRefreshToken(user.id);
         const accessToken  = signAccessToken({ sub: user.id, email: user.email });
 
         sendTokens(req, res.status(201), accessToken, refreshToken);
       } catch (err: any) {
+        await registration.refund(grant).catch(() => {});
         if (err.message === "EMAIL_TAKEN") {
           res.status(409).json({ error: "Email already in use." });
           return;
@@ -265,6 +289,15 @@ export function createAuthRouter(db: Database, redis: Redis): Router {
       }
     }
   );
+
+  // ── GET /api/auth/registration ────────────────────────────
+  // Public: just the mode, so the sign-up form knows whether to offer itself,
+  // ask for an invite code, or say sign-ups are closed. Nothing about the
+  // invites themselves. Registered above `/:provider`, which would otherwise
+  // read "registration" as a provider name.
+  router.get("/registration", async (_req: Request, res: Response) => {
+    res.json({ mode: await registration.getMode() });
+  });
 
   // ── POST /api/auth/login ──────────────────────────────────
   router.post(
@@ -631,8 +664,13 @@ export function createAuthRouter(db: Database, redis: Redis): Router {
       const requestedRedirect = typeof req.query.redirect === "string" ? req.query.redirect : "";
       const redirect = requestedRedirect && isAllowedRedirect(requestedRedirect) ? requestedRedirect : null;
 
+      // An invite code typed (or linked) on the sign-up page rides along with
+      // the state, so a first-time provider sign-in can satisfy invite-only mode.
+      // Kept short: it is only ever compared against issued codes.
+      const invite = typeof req.query.invite === "string" ? req.query.invite.slice(0, 40) : null;
+
       const state = generateState();
-      pendingStates.set(state, { provider, redirectUri, redirect });
+      pendingStates.set(state, { provider, redirectUri, redirect, invite });
 
       // Clean up stale states after 10 min
       setTimeout(() => pendingStates.delete(state), 10 * 60 * 1000);
@@ -677,7 +715,7 @@ export function createAuthRouter(db: Database, redis: Redis): Router {
 
       try {
         const profile = await handleOAuthCallback(provider, code);
-        const user    = await service.upsertOAuthUser(profile);
+        const user    = await service.upsertOAuthUser(profile, pending.invite ?? undefined);
 
         // Native clients also need the refresh token here: a cookie set on
         // this response lands in a browser tab the app throws away, so
@@ -718,6 +756,10 @@ export function createAuthRouter(db: Database, redis: Redis): Router {
               `Your ${provider} account's email address hasn't been verified with ${provider}. ` +
               `Verify it there, or sign in with an email and password instead.`,
           });
+          return;
+        }
+        if (err instanceof RegistrationError) {
+          res.status(403).json({ error: err.message, code: err.code });
           return;
         }
         if (err?.message === "OAUTH_EMAIL_MISSING") {

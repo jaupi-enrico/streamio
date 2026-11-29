@@ -12,6 +12,7 @@ import { useQuietSession } from "../../hooks/useQuietSession";
 import { api, getAccessToken, getSelfId } from "../../lib/auth";
 import { apiUrl } from "../../lib/base";
 import { pageHref } from "../../lib/pages";
+import { t, useT } from "../../lib/i18n";
 import "./rooms.css";
 
 interface RoomState {
@@ -68,33 +69,34 @@ async function loadMyRooms(): Promise<MyRooms> {
 }
 
 function MyRoomsList(): JSX.Element {
+  useT();
   const sessionReady = useQuietSession();
   const signedIn = sessionReady && Boolean(getAccessToken());
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["rooms", "mine"], queryFn: loadMyRooms, enabled: signedIn });
 
   async function closeRoom(code: string) {
-    if (!window.confirm("Close this watch party for everyone?")) return;
+    if (!window.confirm(t("rooms.closeConfirm"))) return;
     try {
       await api(`/api/rooms/${encodeURIComponent(code)}`, { method: "DELETE" });
       await queryClient.invalidateQueries({ queryKey: ["rooms", "mine"] });
     } catch (err) {
-      alert(`Could not close watch party: ${err instanceof Error ? err.message : String(err)}`);
+      alert(t("rooms.closeFailed", { error: err instanceof Error ? err.message : String(err) }));
     }
   }
 
-  if (!sessionReady) return <div className="empty">Loading…</div>;
-  if (!signedIn) return <div className="empty">Log in to see your watch parties.</div>;
-  if (query.isPending) return <div className="empty">Loading…</div>;
-  if (query.isError) return <div className="empty">Could not load watch parties: {query.error.message}</div>;
+  if (!sessionReady) return <div className="empty">{t("common.loading")}</div>;
+  if (!signedIn) return <div className="empty">{t("rooms.loginToSee")}</div>;
+  if (query.isPending) return <div className="empty">{t("common.loading")}</div>;
+  if (query.isError) return <div className="empty">{t("rooms.loadFailed", { error: query.error.message })}</div>;
 
   const { rooms, titles, selfId } = query.data;
-  if (!rooms.length) return <div className="empty">No active watch parties yet.</div>;
+  if (!rooms.length) return <div className="empty">{t("rooms.none")}</div>;
 
   return (
     <>
       {rooms.map((room, i) => {
-        const watching = `${room.members.length} watching`;
+        const watching = t("rooms.watching", { count: room.members.length });
         const sub =
           room.state.contentType === "episode" && room.state.episodeLabel
             ? `${room.state.episodeLabel} · ${watching}`
@@ -110,7 +112,7 @@ function MyRoomsList(): JSX.Element {
                   {isOwner && (
                     <>
                       {" "}
-                      <span className="room-item-crown" title="Host">
+                      <span className="room-item-crown" title={t("rooms.host")}>
                         <IconCrown />
                       </span>
                     </>
@@ -120,7 +122,7 @@ function MyRoomsList(): JSX.Element {
               </span>
             </a>
             {isOwner && (
-              <button className="room-item-close" title="Close watch party" onClick={() => void closeRoom(room.code)}>
+              <button className="room-item-close" title={t("rooms.closeTitle")} onClick={() => void closeRoom(room.code)}>
                 ✕
               </button>
             )}
@@ -132,7 +134,8 @@ function MyRoomsList(): JSX.Element {
 }
 
 export default function RoomsPage(): JSX.Element {
-  usePageScope("rooms", "Watch Parties - Streamio");
+  const { t } = useT();
+  usePageScope("rooms", t("rooms.tabTitle"));
   useLoadPreferences();
 
   const [code, setCode] = useState("");
@@ -144,7 +147,7 @@ export default function RoomsPage(): JSX.Element {
     setError("");
     if (!wanted) return;
     if (!getAccessToken()) {
-      setError("Log in first to join a watch party.");
+      setError(t("rooms.loginToJoin"));
       return;
     }
     setJoining(true);
@@ -153,7 +156,7 @@ export default function RoomsPage(): JSX.Element {
       window.location.href = watchUrl(room);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setError(message === "Room not found." ? "No watch party with that code." : message);
+      setError(message === "Room not found." ? t("rooms.notFound") : message);
     } finally {
       setJoining(false);
     }
@@ -169,14 +172,12 @@ export default function RoomsPage(): JSX.Element {
 
       <div className="page-body">
         <div className="page-head">
-          <div className="page-title">Watch Parties</div>
-          <div className="page-sub">
-            Join a friend's room with their code, or open a title and hit "Watch Party" to start one.
-          </div>
+          <div className="page-title">{t("rooms.title")}</div>
+          <div className="page-sub">{t("rooms.sub")}</div>
         </div>
 
         <div className="card">
-          <div className="card-title">Join with a code</div>
+          <div className="card-title">{t("rooms.joinTitle")}</div>
           <div className="join-row">
             <input
               className="field-input"
@@ -190,7 +191,7 @@ export default function RoomsPage(): JSX.Element {
               onKeyDown={onKeyDown}
             />
             <button className="btn btn-primary" id="joinBtn" disabled={joining} onClick={() => void join()}>
-              Join
+              {t("rooms.join")}
             </button>
           </div>
           <div className="error-text" id="joinError">
@@ -199,7 +200,7 @@ export default function RoomsPage(): JSX.Element {
         </div>
 
         <div className="card">
-          <div className="card-title">My Watch Parties</div>
+          <div className="card-title">{t("rooms.mine")}</div>
           <div id="myRoomsList" className="room-list">
             <MyRoomsList />
           </div>

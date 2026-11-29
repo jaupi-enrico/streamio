@@ -15,6 +15,7 @@ import { usePublicQuery } from "../../lib/api";
 import { getName, groupFamilies, type ProviderFamilyView } from "../../lib/provider-names";
 import { getSelectedProvider, setSelectedProvider } from "../../lib/provider-selection";
 import type { ProvidersResponse } from "../../lib/types";
+import { t, useT } from "../../lib/i18n";
 import "./providers.css";
 
 /** The language of `family` that is selected right now, if any. */
@@ -38,7 +39,8 @@ function currentLabel(families: ProviderFamilyView[], current: string): string {
 }
 
 export default function ProvidersPage(): JSX.Element {
-  usePageScope("providers", "Streamio - Providers");
+  useT();
+  usePageScope("providers", t("providers.tabTitle"));
   useLoadPreferences();
 
   // Which providers the server lists depends on who is asking.
@@ -69,16 +71,16 @@ export default function ProvidersPage(): JSX.Element {
     if (!slug || slug === current) return;
     setCurrent(slug);
     setSelectedProvider(slug);
-    show(`Switched to ${currentLabel(families, slug)}`);
+    show(t("providers.switched", { name: currentLabel(families, slug) }));
   }
 
   let list: JSX.Element | JSX.Element[];
   if (query.isError) {
-    list = <p className="empty">Error: {query.error.message}</p>;
+    list = <p className="empty">{t("providers.error", { error: query.error.message })}</p>;
   } else if (!query.data) {
-    list = <p className="empty">Loading providers…</p>;
+    list = <p className="empty">{t("providers.loading")}</p>;
   } else if (!families.length) {
-    list = <p className="empty">No providers found.</p>;
+    list = <p className="empty">{t("providers.none")}</p>;
   } else {
     list = families.map((family, i) => {
       const isActive = Boolean(activeLanguage(family, current));
@@ -95,7 +97,7 @@ export default function ProvidersPage(): JSX.Element {
             <div className="provider-name">
               {family.displayName}
               {family.adult && <span className="adult-chip">18+</span>}
-              {isActive && <span className="active-chip">Active</span>}
+              {isActive && <span className="active-chip">{t("providers.active")}</span>}
             </div>
             <div className="provider-sub">{family.description}</div>
             {/* A source in one language shows no selector at all. */}
@@ -125,7 +127,7 @@ export default function ProvidersPage(): JSX.Element {
               switchTo(target);
             }}
           >
-            {isActive ? "✓ Active" : "Switch"}
+            {isActive ? t("providers.activeBtn") : t("providers.switch")}
           </button>
         </div>
       );
@@ -138,8 +140,8 @@ export default function ProvidersPage(): JSX.Element {
 
       <div className="page-wrap">
         <div className="page-hero">
-          <h1>Providers</h1>
-          <p>Switch your active streaming source</p>
+          <h1>{t("providers.title")}</h1>
+          <p>{t("providers.sub")}</p>
         </div>
 
         <div className="providers-wrap">
@@ -148,12 +150,12 @@ export default function ProvidersPage(): JSX.Element {
               <div className="active-dot" />
               <div className="active-banner-text">
                 <strong id="activeName">{currentLabel(families, current)}</strong>
-                <span>Currently active provider</span>
+                <span>{t("providers.currentlyActive")}</span>
               </div>
             </div>
           )}
 
-          <div className="section-label">Available providers</div>
+          <div className="section-label">{t("providers.available")}</div>
           <div className="provider-list" id="providerList">
             {list}
           </div>

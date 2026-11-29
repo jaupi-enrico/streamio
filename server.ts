@@ -14,6 +14,7 @@ import { createShareRouter } from "./routes/share.router.js";
 import { createSettingsRouter } from "./routes/settings.router.js";
 import { createSyncRouter } from "./routes/sync.router.js";
 import { createPowerRouter } from "./routes/power.router.js";
+import { createPlaylistRouter } from "./routes/playlist.router.js";
 import { createRoomRouter } from "./routes/room.router.js";
 import { createVersionRouter } from "./routes/version.router.js";
 import { createUpdateRouter } from "./routes/update.router.js";
@@ -33,6 +34,10 @@ import { RoomService } from "./services/room.service.js";
 import { RoomHub } from "./services/room-socket.service.js";
 import { ensureApkDir } from "./services/apk-storage.js";
 import { ensureLocalMediaDirs, HLS_DIR } from "./services/local-media-storage.js";
+import { TranscodeService } from "./services/transcode.service.js";
+import { AuditService, auditRetentionDays } from "./services/audit.service.js";
+import { bindMetricsSources, httpMetrics } from "./services/metrics.service.js";
+import { createMetricsRouter } from "./routes/metrics.router.js";
 import { verifyAccessToken } from "./auth/jwt.js";
 import path from "node:path";
 import http from "node:http";
@@ -47,6 +52,8 @@ const ACTIVITY_EXCLUDED_PATHS = [
   "/internal/power/status",
   "/internal/update/status",
   "/api/sync/export",
+  // A Prometheus scrape every 15s would otherwise count as someone being here.
+  "/internal/metrics",
 ];
 
 dotenv.config();
@@ -55,6 +62,7 @@ export class WebServer {
   private app: express.Application;
   private platformHandler: WebPlatformHandler;
   private syncService: SyncService;
+  private transcodeService: TranscodeService;
   private idleShutdownService: IdleShutdownService;
   private updateService: UpdateService;
   private roomService: RoomService;
@@ -81,6 +89,7 @@ export class WebServer {
 
     this.platformHandler = new WebPlatformHandler(this.db, this.redis);
     this.syncService = new SyncService(this.db, this.redis);
+    this.transcodeService = new TranscodeService(this.db);
     const settingsService = new SettingsService(this.db);
     this.idleShutdownService = new IdleShutdownService(this.redis, settingsService);
     this.updateService = new UpdateService(this.db, this.redis, settingsService);
@@ -93,6 +102,14 @@ export class WebServer {
     // Anything that reads the database is started in start(), not here:
     // the constructor runs before index.ts applies migrations, so on a fresh
     // install these would query tables that don't exist yet.
+
+    // First, so the timer covers every middleware after it, not just the routes.
+    this.app.use(httpMetrics());
+    bindMetricsSources({
+      db: this.db,
+      transcode: this.transcodeService,
+      roomConnections: () => this.roomHub.connectionCount(),
+    });
 
     this.app.use(express.json());
     this.app.use(cookieParser());
@@ -225,11 +242,13 @@ export class WebServer {
     this.app.use("/api/social",    createFollowRouter(this.db, this.redis));
     this.app.use("/api/social",    createShareRouter(this.db, this.redis));
     this.app.use("/api/settings",  createSettingsRouter(this.db, this.redis, this.idleShutdownService, this.updateService, this.platformHandler));
-    this.app.use("/api/admin/local-provider", createLocalProviderRouter(this.db, this.redis));
+    this.app.use("/api/admin/local-provider", createLocalProviderRouter(this.db, this.redis, this.transcodeService, this.platformHandler));
     this.app.use("/api/sync",      createSyncRouter(this.db, this.redis));
     this.app.use("/internal/power", createPowerRouter(this.idleShutdownService));
+    this.app.use("/internal/metrics", createMetricsRouter());
     this.app.use("/internal/update", createUpdateRouter(this.updateService));
     this.app.use("/api/rooms",     createRoomRouter(this.roomService, this.roomHub, this.redis));
+    this.app.use("/api/playlists", createPlaylistRouter(this.db, this.redis));
     // optionalAuth, not requireAuth: browsing stays anonymous, but a signed-in
     // caller is recognised so the 18+ preference can be honoured. Without this
     // the content routes could never tell who is asking. For the same reason
@@ -299,6 +318,12 @@ export class WebServer {
     // DB-backed background work — started here rather than in the
     // constructor, so migrations have already run by this point.
     this.syncService.startScheduler();
+    new AuditService(this.db).startPruner(auditRetentionDays());
+    // Files a previous process left mid-encode go back in the queue.
+    this.transcodeService.resumeStuck().then(
+      (n) => n && console.log(`Resumed ${n} interrupted transcode job(s)`),
+      (err) => console.error("Failed to resume interrupted transcodes:", err),
+    );
     this.roomHub.init().catch((err) => {
       console.error("Failed to start room-hub cleanup scheduler:", err);
     });

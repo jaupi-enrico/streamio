@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, type JSX } from "react";
 import { IconCrown, IconPause, IconPlay, IconVolumeMute, IconVolumeOn } from "../../components/icons/icons";
 import { AppLink } from "../../components/layout/AppLink";
 import { getSelectedProvider } from "../../lib/provider-selection";
+import { t, useT } from "../../lib/i18n";
 import { CAST_IDLE, ROOM_IDLE } from "./PlayerChrome";
 import type { CastController, CastPanelView } from "./cast";
 import type { Downloader, DownloadSnapshot } from "./download";
@@ -31,6 +32,7 @@ export function WatchPanels({ session }: { session: WatchSession | null }): JSX.
 // ── Watch party ──
 
 function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
+  useT();
   const r = useStore(room?.store, ROOM_IDLE);
   const isOwner = Boolean(r.selfId && r.ownerId && r.selfId === r.ownerId);
   const showId = new URLSearchParams(window.location.search).get("id") || "";
@@ -39,7 +41,7 @@ function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
     <>
       <div className={`room-panel${r.panelOpen ? " show" : ""}`} id="roomPanel">
         <div className="room-panel-header">
-          <span>Watch Party</span>
+          <span>{t("watch.watchParty")}</span>
           <button className="room-panel-close" id="roomPanelClose" onClick={() => room?.closePanel()}>
             ✕
           </button>
@@ -47,17 +49,14 @@ function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
         <div className="room-panel-body" id="roomPanelBody">
           {!r.code ? (
             <>
-              <p className="room-hint">
-                Start a watch party to watch this title in sync with friends — everyone's play, pause, seek and episode
-                changes stay in step.
-              </p>
+              <p className="room-hint">{t("watch.room.hint")}</p>
               <button className="room-btn" id="roomStartBtn" onClick={() => void room?.startWatchParty()}>
-                Start Watch Party
+                {t("watch.room.start")}
               </button>
               <p className="room-hint">
-                {"Got a code? "}
+                {t("watch.room.gotCode") + " "}
                 <AppLink to="/rooms" style={{ color: "var(--red)" }}>
-                  Join a watch party
+                  {t("watch.room.joinLink")}
                 </AppLink>
                 .
               </p>
@@ -71,10 +70,10 @@ function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
                   id="roomCopyCodeBtn"
                   onClick={() => {
                     void navigator.clipboard?.writeText(r.code!);
-                    room?.showToast("Code copied.");
+                    room?.showToast(t("watch.room.codeCopied"));
                   }}
                 >
-                  Copy
+                  {t("watch.room.copy")}
                 </button>
               </div>
               <button
@@ -82,13 +81,13 @@ function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
                 id="roomCopyLinkBtn"
                 onClick={() => {
                   void navigator.clipboard?.writeText(roomInviteUrl(r.code!, showId, getSelectedProvider()));
-                  room?.showToast("Invite link copied.");
+                  room?.showToast(t("watch.room.linkCopied"));
                 }}
               >
-                Copy invite link
+                {t("watch.room.copyLink")}
               </button>
               <div className="room-members">
-                <div className="room-members-title">{r.members.length} watching</div>
+                <div className="room-members-title">{t("watch.room.watching", { count: r.members.length })}</div>
                 {r.members.map((m) => (
                   <div className="room-member" key={m.id}>
                     <div className="room-member-avatar">
@@ -99,11 +98,11 @@ function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
                       )}
                     </div>
                     <span className="room-member-name">
-                      {m.display_name || "Member"}
-                      {m.id === r.selfId ? " (you)" : ""}
+                      {m.display_name || t("watch.room.member")}
+                      {m.id === r.selfId ? t("watch.room.you") : ""}
                     </span>
                     {m.is_owner && (
-                      <span className="room-member-crown" title="Host">
+                      <span className="room-member-crown" title={t("rooms.host")}>
                         <IconCrown />
                       </span>
                     )}
@@ -116,11 +115,11 @@ function RoomPanel({ room }: { room: RoomSync | null }): JSX.Element {
                 style={{ marginTop: "18px" }}
                 onClick={() => void room?.leaveWatchParty()}
               >
-                Leave Watch Party
+                {t("watch.room.leave")}
               </button>
               {isOwner && (
                 <button className="room-btn danger" id="roomCloseBtn" onClick={() => void room?.closeWatchParty()}>
-                  Close Watch Party
+                  {t("watch.room.close")}
                 </button>
               )}
             </>
@@ -160,6 +159,7 @@ function useCastInputs(view: CastPanelView | null) {
 }
 
 function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
+  useT();
   const c = useStore(cast?.store, CAST_IDLE);
   const v = c.view;
   const inputs = useCastInputs(v);
@@ -167,7 +167,7 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
   return (
     <div className={`cast-panel${c.panelOpen ? " show" : ""}`} id="castPanel">
       <div className="cast-panel-header">
-        <span id="castDeviceName">{v ? v.deviceTitle : "Casting"}</span>
+        <span id="castDeviceName">{v ? v.deviceTitle : t("watch.cast.casting")}</span>
         <button className="room-panel-close" id="castPanelClose" onClick={() => cast?.closePanel()}>
           ✕
         </button>
@@ -175,6 +175,7 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
       <div className="cast-panel-body">
         <div className="cast-now">
           <img
+            referrerPolicy="no-referrer"
             id="castNowPoster"
             alt=""
             src={v?.poster || undefined}
@@ -206,28 +207,28 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
           </div>
         </div>
         <div className="cast-row">
-          <button className="cast-ctl" id="castPrevBtn" title="Previous episode" onClick={() => cast?.previousEpisode()}>
+          <button className="cast-ctl" id="castPrevBtn" title={t("watch.cast.prev")} onClick={() => cast?.previousEpisode()}>
             <svg className="icon-svg" viewBox="0 0 24 24">
               <polygon points="19 20 9 12 19 4 19 20" />
               <line x1="5" y1="19" x2="5" y2="5" />
             </svg>
           </button>
-          <button className="cast-ctl" id="castBack10Btn" title="Back 10 seconds" onClick={() => cast?.seekBy(-10)}>
+          <button className="cast-ctl" id="castBack10Btn" title={t("watch.cast.back10")} onClick={() => cast?.seekBy(-10)}>
             <svg className="icon-svg" viewBox="0 0 24 24">
               <polygon points="11 19 2 12 11 5 11 19" />
               <polygon points="22 19 13 12 22 5 22 19" />
             </svg>
           </button>
-          <button className="cast-ctl cast-ctl-main" id="castPlayBtn" title="Play / pause" onClick={() => cast?.playOrPause()}>
+          <button className="cast-ctl cast-ctl-main" id="castPlayBtn" title={t("watch.playPause")} onClick={() => cast?.playOrPause()}>
             {v?.paused ? <IconPlay /> : <IconPause />}
           </button>
-          <button className="cast-ctl" id="castFwd10Btn" title="Forward 10 seconds" onClick={() => cast?.seekBy(10)}>
+          <button className="cast-ctl" id="castFwd10Btn" title={t("watch.cast.fwd10")} onClick={() => cast?.seekBy(10)}>
             <svg className="icon-svg" viewBox="0 0 24 24">
               <polygon points="13 19 22 12 13 5 13 19" />
               <polygon points="2 19 11 12 2 5 2 19" />
             </svg>
           </button>
-          <button className="cast-ctl" id="castNextBtn" title="Next episode" onClick={() => cast?.nextEpisode()}>
+          <button className="cast-ctl" id="castNextBtn" title={t("watch.nextEpisode")} onClick={() => cast?.nextEpisode()}>
             <svg className="icon-svg" viewBox="0 0 24 24">
               <polygon points="5 4 15 12 5 20 5 4" />
               <line x1="19" y1="5" x2="19" y2="19" />
@@ -240,10 +241,10 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
           hidden={!v?.skipLabel}
           onClick={() => cast?.skipSegment()}
         >
-          {v?.skipLabel || "Skip"}
+          {v?.skipLabel || t("watch.skip.generic")}
         </button>
         <div className="cast-row cast-volume-row">
-          <button className="cast-ctl" id="castMuteBtn" title="Mute" onClick={() => cast?.muteOrUnmute()}>
+          <button className="cast-ctl" id="castMuteBtn" title={t("watch.mute")} onClick={() => cast?.muteOrUnmute()}>
             {v?.muted ? <IconVolumeMute /> : <IconVolumeOn />}
           </button>
           <input
@@ -264,7 +265,7 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
             ref={inputs.autoplay}
             onChange={(e) => cast?.setAutoplay(e.target.checked)}
           />
-          Autoplay next episode
+          {t("watch.cast.autoplay")}
         </label>
         <select
           className="cast-select"
@@ -308,7 +309,7 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
           ))}
         </select>
         <button className="room-btn danger" id="castDisconnectBtn" onClick={() => cast?.disconnect()}>
-          Stop casting
+          {t("watch.cast.stop")}
         </button>
       </div>
     </div>
@@ -320,11 +321,12 @@ function CastPanel({ cast }: { cast: CastController | null }): JSX.Element {
 const DOWNLOAD_IDLE: DownloadSnapshot = { toastShown: false, status: "0%", barWidth: null };
 
 function DownloadToast({ download }: { download: Downloader | null }): JSX.Element {
+  useT();
   const d = useStore(download?.store, DOWNLOAD_IDLE);
   return (
     <div className={`download-toast${d.toastShown ? " show" : ""}`} id="downloadToast">
       <div className="download-toast-title">
-        <span>Downloading...</span>
+        <span>{t("watch.dl.title")}</span>
         <button className="toast-close" onClick={() => download?.closeToast()}>
           ✕
         </button>

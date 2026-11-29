@@ -8,9 +8,10 @@ import { useEffect, useRef, useState, type FormEvent, type JSX, type Ref } from 
 import { AppLink } from "../../components/layout/AppLink";
 import { Spinner } from "../../components/ui/Spinner";
 import { apiUrl } from "../../lib/base";
+import { useT } from "../../lib/i18n";
 import { AuthShell, StatusBadge, normalizeCode, useRedirectToLogin } from "../auth-pages/AuthShell";
 
-const LABELS = ["", "Weak", "Good", "Strong"] as const;
+const LABELS = ["", "reset.weak", "reset.good", "reset.strong"] as const;
 
 /**
  * Advisory only. The server's rule is length >= 8 and nothing else, so this
@@ -58,6 +59,7 @@ interface PasswordFieldProps {
 }
 
 function PasswordField({ id, label, placeholder, value, onChange, minLength, inputRef }: PasswordFieldProps): JSX.Element {
+  const { t } = useT();
   const [shown, setShown] = useState(false);
   return (
     <div className="field">
@@ -81,7 +83,7 @@ function PasswordField({ id, label, placeholder, value, onChange, minLength, inp
           className="pw-toggle"
           type="button"
           data-toggle={id}
-          aria-label={shown ? "Hide password" : "Show password"}
+          aria-label={shown ? t("auth.hidePassword") : t("auth.showPassword")}
           aria-pressed={shown}
           onClick={() => setShown((s) => !s)}
         >
@@ -93,6 +95,7 @@ function PasswordField({ id, label, placeholder, value, onChange, minLength, inp
 }
 
 export default function ResetPasswordPage(): JSX.Element {
+  const { t } = useT();
   const [urlToken] = useState(() => new URLSearchParams(location.search).get("token"));
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -115,9 +118,9 @@ export default function ResetPasswordPage(): JSX.Element {
     setError(null);
 
     const token = urlToken ?? normalizeCode(code);
-    if (!token) return setError("Paste the reset code from your email.");
-    if (password.length < 8) return setError("Password must be at least 8 characters.");
-    if (password !== confirm) return setError("Passwords don't match.");
+    if (!token) return setError(t("reset.err.noCode"));
+    if (password.length < 8) return setError(t("reset.err.short"));
+    if (password !== confirm) return setError(t("reset.err.mismatch"));
 
     setBusy(true);
     try {
@@ -128,19 +131,19 @@ export default function ResetPasswordPage(): JSX.Element {
       });
       const data = (await res.json()) as { error?: string; message?: string };
       if (res.ok) setDone(true);
-      else setError(data.error ?? data.message ?? "Could not reset your password.");
+      else setError(data.error ?? data.message ?? t("reset.err.failed"));
     } catch {
-      setError("Could not reach the server. Check your connection and try again.");
+      setError(t("auth.offline"));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <AuthShell title="Reset Password - Streamio">
+    <AuthShell title={t("reset.tabTitle")}>
       <div className={`panel${done ? "" : " active"}`} id="panelForm">
-        <h1 className="auth-heading">Reset password</h1>
-        <p className="auth-sub">Choose a new password for your account.</p>
+        <h1 className="auth-heading">{t("reset.heading")}</h1>
+        <p className="auth-sub">{t("reset.sub")}</p>
 
         <div className={`error-msg${error ? " show" : ""}`} id="formError">
           {error}
@@ -149,14 +152,14 @@ export default function ResetPasswordPage(): JSX.Element {
         <form id="form" onSubmit={onSubmit}>
           <div className="field" id="tokenRow" hidden={Boolean(urlToken)}>
             <label className="field-label" htmlFor="token">
-              Reset code
+              {t("reset.codeLabel")}
             </label>
             <input
               ref={tokenRef}
               className="field-input code-input"
               id="token"
               type="text"
-              placeholder="Paste the code from your email"
+              placeholder={t("reset.codePlaceholder")}
               autoComplete="off"
               spellCheck={false}
               autoCapitalize="off"
@@ -167,8 +170,8 @@ export default function ResetPasswordPage(): JSX.Element {
 
           <PasswordField
             id="password"
-            label="New password"
-            placeholder="Min. 8 characters"
+            label={t("reset.newPassword")}
+            placeholder={t("reset.minChars")}
             minLength={8}
             value={password}
             onChange={setPassword}
@@ -182,34 +185,34 @@ export default function ResetPasswordPage(): JSX.Element {
               <span />
             </div>
             <span className="pw-meter-label" id="pwMeterLabel">
-              {LABELS[score]}
+              {LABELS[score] ? t(LABELS[score]) : ""}
             </span>
           </div>
 
           <PasswordField
             id="confirm"
-            label="Confirm password"
-            placeholder="Repeat your new password"
+            label={t("reset.confirm")}
+            placeholder={t("reset.confirmPlaceholder")}
             value={confirm}
             onChange={setConfirm}
           />
 
           <button className="btn-submit" type="submit" id="submitBtn" disabled={busy}>
-            {busy ? <Spinner /> : "Reset password"}
+            {busy ? <Spinner /> : t("reset.heading")}
           </button>
         </form>
 
         <div className="auth-footer">
-          <AppLink to="/login">← Back to sign in</AppLink>
+          <AppLink to="/login">{t("auth.backToSignIn")}</AppLink>
         </div>
       </div>
 
       <div className={`panel panel-centered${done ? " active" : ""}`} id="panelSuccess">
         <StatusBadge />
-        <h1 className="auth-heading">Password updated</h1>
-        <p className="auth-sub">You can sign in with your new password now.</p>
+        <h1 className="auth-heading">{t("reset.updated")}</h1>
+        <p className="auth-sub">{t("reset.updatedSub")}</p>
         <AppLink className="btn-submit" to="/login">
-          Go to sign in
+          {t("auth.goToSignIn")}
         </AppLink>
         <p className="redirect-note" id="redirectNote">
           {redirectNote}

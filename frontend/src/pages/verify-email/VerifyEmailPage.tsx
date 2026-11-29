@@ -8,22 +8,20 @@ import { useEffect, useRef, useState, type FormEvent, type JSX } from "react";
 import { AppLink } from "../../components/layout/AppLink";
 import { Spinner } from "../../components/ui/Spinner";
 import { apiUrl } from "../../lib/base";
+import { useT } from "../../lib/i18n";
 import { AuthShell, StatusBadge, normalizeCode, useRedirectToLogin } from "../auth-pages/AuthShell";
 
 type Panel = "verifying" | "success" | "manual";
 type Notice = { kind: "error" | "success"; text: string } | null;
 
-const DEFAULT_SUB = "Paste the code from your verification email.";
-const EXPIRED_SUB =
-  "That link has expired or was already used. Paste the code from your email, or request a new one.";
-
 /** One verification per token: StrictMode would otherwise POST it twice in dev. */
 let verifiedUrlToken: string | null = null;
 
 export default function VerifyEmailPage(): JSX.Element {
+  const { t } = useT();
   const [urlToken] = useState(() => new URLSearchParams(location.search).get("token"));
   const [panel, setPanel] = useState<Panel>(urlToken ? "verifying" : "manual");
-  const [sub, setSub] = useState(DEFAULT_SUB);
+  const [sub, setSub] = useState<"verify.pasteCode" | "verify.expired">("verify.pasteCode");
   const [notice, setNotice] = useState<Notice>(null);
   const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
@@ -46,7 +44,7 @@ export default function VerifyEmailPage(): JSX.Element {
       data = (await res.json()) as typeof data;
     } catch {
       setPanel("manual");
-      setNotice({ kind: "error", text: "Could not reach the server. Check your connection and try again." });
+      setNotice({ kind: "error", text: t("auth.offline") });
       return;
     }
 
@@ -56,8 +54,8 @@ export default function VerifyEmailPage(): JSX.Element {
     }
 
     setPanel("manual");
-    setSub(EXPIRED_SUB);
-    setNotice({ kind: "error", text: data.error ?? data.message ?? "Verification failed." });
+    setSub("verify.expired");
+    setNotice({ kind: "error", text: data.error ?? data.message ?? t("verify.failed") });
     if (fromUrl) requestAnimationFrame(() => tokenInput.current?.focus());
   }
 
@@ -77,7 +75,7 @@ export default function VerifyEmailPage(): JSX.Element {
     e.preventDefault();
     const token = normalizeCode(code);
     if (!token) {
-      setNotice({ kind: "error", text: "Paste the code from your verification email." });
+      setNotice({ kind: "error", text: t("verify.pasteCode") });
       return;
     }
     setVerifyBusy(true);
@@ -98,31 +96,31 @@ export default function VerifyEmailPage(): JSX.Element {
         body: JSON.stringify({ email: email.trim() }),
       });
       const data = (await res.json()) as { error?: string; message?: string };
-      if (res.ok) setNotice({ kind: "success", text: data.message ?? "A new link is on its way." });
-      else setNotice({ kind: "error", text: data.error ?? "Could not send a new link." });
+      if (res.ok) setNotice({ kind: "success", text: data.message ?? t("verify.resent") });
+      else setNotice({ kind: "error", text: data.error ?? t("verify.resendFailed") });
     } catch {
-      setNotice({ kind: "error", text: "Could not reach the server. Check your connection and try again." });
+      setNotice({ kind: "error", text: t("auth.offline") });
     } finally {
       setResendBusy(false);
     }
   }
 
   return (
-    <AuthShell title="Verify Email - Streamio">
+    <AuthShell title={t("verify.tabTitle")}>
       <div className={`panel${panel === "verifying" ? " active" : ""}`} id="panelVerifying">
-        <h1 className="auth-heading">Verifying</h1>
+        <h1 className="auth-heading">{t("verify.verifyingHeading")}</h1>
         <div className="verifying">
           <Spinner />
-          <p>Checking your verification link…</p>
+          <p>{t("verify.checkingLink")}</p>
         </div>
       </div>
 
       <div className={`panel panel-centered${panel === "success" ? " active" : ""}`} id="panelSuccess">
         <StatusBadge />
-        <h1 className="auth-heading">Email verified</h1>
-        <p className="auth-sub">Your account is ready. Time to watch something.</p>
+        <h1 className="auth-heading">{t("verify.verified")}</h1>
+        <p className="auth-sub">{t("verify.verifiedSub")}</p>
         <AppLink className="btn-submit" to="/login">
-          Go to sign in
+          {t("auth.goToSignIn")}
         </AppLink>
         <p className="redirect-note" id="redirectNote">
           {redirectNote}
@@ -130,9 +128,9 @@ export default function VerifyEmailPage(): JSX.Element {
       </div>
 
       <div className={`panel${panel === "manual" ? " active" : ""}`} id="panelManual">
-        <h1 className="auth-heading">Verify your email</h1>
+        <h1 className="auth-heading">{t("verify.heading")}</h1>
         <p className="auth-sub" id="manualSub">
-          {sub}
+          {t(sub)}
         </p>
 
         <div className={`error-msg${notice?.kind === "error" ? " show" : ""}`} id="manualError">
@@ -145,14 +143,14 @@ export default function VerifyEmailPage(): JSX.Element {
         <form id="manualForm" onSubmit={onManual}>
           <div className="field">
             <label className="field-label" htmlFor="token">
-              Verification code
+              {t("verify.codeLabel")}
             </label>
             <input
               ref={tokenInput}
               className="field-input code-input"
               id="token"
               type="text"
-              placeholder="Paste your code here"
+              placeholder={t("verify.codePlaceholder")}
               required
               autoComplete="off"
               spellCheck={false}
@@ -162,16 +160,16 @@ export default function VerifyEmailPage(): JSX.Element {
             />
           </div>
           <button className="btn-submit" type="submit" id="manualSubmit" disabled={verifyBusy}>
-            {verifyBusy ? <Spinner /> : "Verify"}
+            {verifyBusy ? <Spinner /> : t("verify.submit")}
           </button>
         </form>
 
-        <div className="divider">didn't get the email?</div>
+        <div className="divider">{t("verify.noEmail")}</div>
 
         <form id="resendForm" onSubmit={onResend}>
           <div className="field">
             <label className="field-label" htmlFor="email">
-              Email address
+              {t("verify.emailLabel")}
             </label>
             <input
               className="field-input"
@@ -185,12 +183,12 @@ export default function VerifyEmailPage(): JSX.Element {
             />
           </div>
           <button className="btn-ghost" type="submit" id="resendSubmit" disabled={resendBusy}>
-            {resendBusy ? <Spinner /> : "Send a new link"}
+            {resendBusy ? <Spinner /> : t("verify.resend")}
           </button>
         </form>
 
         <div className="auth-footer">
-          <AppLink to="/login">← Back to sign in</AppLink>
+          <AppLink to="/login">{t("auth.backToSignIn")}</AppLink>
         </div>
       </div>
     </AuthShell>

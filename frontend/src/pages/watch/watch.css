@@ -224,6 +224,19 @@ nav.solid {
 .progress-tooltip.show {
   opacity: 1;
 }
+/* With a hover preview the tooltip is a small card: frame above, time below. */
+.progress-tooltip.has-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+}
+.progress-tooltip-thumb {
+  background-repeat: no-repeat;
+  background-color: #000;
+  border-radius: 3px;
+}
 .time-display {
   color: rgba(255, 255, 255, 0.7);
   font-size: 0.78rem;
@@ -1592,3 +1605,23 @@ body.theater .content-area {
     grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
   }
 }
+
+/* ── PLAYBACK STATS OVERLAY ── */
+.stats-overlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  margin: 0;
+  padding: 10px 14px;
+  min-width: 220px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #fff;
+  pointer-events: none;
+}
+.stats-overlay > div { display: flex; justify-content: space-between; gap: 18px; }
+.stats-overlay dt { color: rgba(255, 255, 255, 0.6); }
+.stats-overlay dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

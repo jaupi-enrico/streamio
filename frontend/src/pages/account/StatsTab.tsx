@@ -9,20 +9,11 @@ import { useCallback, useEffect, useState, type JSX } from "react";
 import { IconAlert } from "../../components/icons/icons";
 import { api } from "../../lib/auth";
 import { getName as providerLabel } from "../../lib/provider-names";
+import { t, useT } from "../../lib/i18n";
 import { formatDay, formatWatchTime, relativeDate } from "./format";
 import type { AccountStats, Badge } from "./types";
 
-const CATEGORY_LABELS: Record<string, string> = {
-  time: "Watch time",
-  episodes: "Episodes",
-  movies: "Movies",
-  shows: "Shows",
-  streak: "Streaks",
-  library: "Library",
-  ratings: "Ratings",
-  social: "Social",
-  explorer: "Discovery",
-};
+const CATEGORY_KEYS = ["time", "episodes", "movies", "shows", "streak", "library", "ratings", "social", "explorer"];
 
 interface Props {
   /** Bumped by the page each time the tab is opened. */
@@ -31,6 +22,7 @@ interface Props {
 }
 
 export function StatsTab({ openToken, onBadgeCount }: Props): JSX.Element {
+  useT();
   const [stats, setStats] = useState<AccountStats | null>(null);
   const [badges, setBadges] = useState<Badge[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -73,22 +65,24 @@ export function StatsTab({ openToken, onBadgeCount }: Props): JSX.Element {
     <>
       <div className="section-head">
         <div>
-          <div className="section-title">Your Stats</div>
+          <div className="section-title">{t("stats.title")}</div>
           <div className="section-sub" id="statsSubtitle">
             {failed
-              ? "Unavailable"
+              ? t("stats.unavailable")
               : stats
-                ? `Member since ${formatDay(stats.member_since)} · ${
-                    stats.last_watch_at ? `Last watched ${relativeDate(stats.last_watch_at)}` : "Nothing watched yet"
+                ? `${t("account.memberSince", { date: formatDay(stats.member_since) })} · ${
+                    stats.last_watch_at
+                      ? t("stats.lastWatched", { when: relativeDate(stats.last_watch_at) })
+                      : t("stats.nothingWatched")
                   }`
-                : "Loading…"}
+                : t("common.loading")}
           </div>
         </div>
       </div>
 
       <div className="stat-grid" id="statGrid">
         {failed ? null : !loaded ? (
-          <div className="stat-card stat-card-loading">Loading…</div>
+          <div className="stat-card stat-card-loading">{t("common.loading")}</div>
         ) : (
           cards.map((c) => (
             <div className="stat-card" key={c.label}>
@@ -102,13 +96,13 @@ export function StatsTab({ openToken, onBadgeCount }: Props): JSX.Element {
 
       <div className="section-head" style={{ marginTop: 32 }}>
         <div>
-          <div className="section-title">Badges</div>
+          <div className="section-title">{t("stats.badges")}</div>
           <div className="section-sub" id="badgesSubtitle">
-            {loaded ? `${earned} of ${badges.length} earned` : "Earn badges by watching, rating and sharing"}
+            {loaded ? t("stats.earnedOf", { earned, total: badges.length }) : t("stats.earnHint")}
           </div>
         </div>
         <label className="badge-filter">
-          <input type="checkbox" id="badgeEarnedOnly" checked={earnedOnly} onChange={(e) => setEarnedOnly(e.target.checked)} /> Earned only
+          <input type="checkbox" id="badgeEarnedOnly" checked={earnedOnly} onChange={(e) => setEarnedOnly(e.target.checked)} /> {t("stats.earnedOnly")}
         </label>
       </div>
 
@@ -118,21 +112,21 @@ export function StatsTab({ openToken, onBadgeCount }: Props): JSX.Element {
             <div className="empty-icon">
               <IconAlert />
             </div>
-            <h3>Couldn&apos;t Load</h3>
-            <p>Failed to load your stats.</p>
+            <h3>{t("stats.couldntLoad")}</h3>
+            <p>{t("stats.loadFailed")}</p>
           </div>
         ) : !visible.length ? (
           loaded ? (
             <div className="empty">
               <div className="empty-icon">🏆</div>
-              <h3>No Badges Yet</h3>
-              <p>Watch, rate and share to start earning them.</p>
+              <h3>{t("stats.noBadges")}</h3>
+              <p>{t("stats.noBadgesHint")}</p>
             </div>
           ) : null
         ) : (
           [...groups.entries()].map(([category, list]) => (
             <div className="badge-group" key={category}>
-              <div className="badge-group-title">{CATEGORY_LABELS[category] || category}</div>
+              <div className="badge-group-title">{CATEGORY_KEYS.includes(category) ? t(`stats.cat.${category}`) : category}</div>
               <div className="badge-grid">
                 {[...list].sort((a, b) => a.tier - b.tier).map((b) => (
                   <BadgeCard badge={b} key={b.slug || b.name} />
@@ -152,34 +146,39 @@ export function StatsTab({ openToken, onBadgeCount }: Props): JSX.Element {
  */
 function statCards(s: AccountStats): { label: string; value: string | number; hint?: string }[] {
   return [
-    { label: "Watch time", value: formatWatchTime(s.total_watch_seconds), hint: "Total playback" },
-    { label: "Episodes finished", value: s.episodes_completed },
-    { label: "Movies finished", value: s.movies_completed },
-    { label: "Shows finished", value: s.shows_completed, hint: "Nothing left unfinished" },
-    { label: "Titles started", value: s.titles_started },
-    { label: "Still watching", value: s.episodes_in_progress, hint: "Started, not finished" },
-    { label: "Current streak", value: `${s.current_streak_days}d`, hint: `Best: ${s.longest_streak_days}d` },
-    { label: "Active days", value: s.active_days },
-    { label: "In watchlist", value: s.watchlist_count },
-    { label: "Favorites", value: s.favorites_count },
+    { label: t("stats.card.watchTime"), value: formatWatchTime(s.total_watch_seconds), hint: t("stats.card.totalPlayback") },
+    { label: t("stats.card.episodesDone"), value: s.episodes_completed },
+    { label: t("stats.card.moviesDone"), value: s.movies_completed },
+    { label: t("stats.card.showsDone"), value: s.shows_completed, hint: t("stats.card.nothingLeft") },
+    { label: t("stats.card.started"), value: s.titles_started },
+    { label: t("stats.card.inProgress"), value: s.episodes_in_progress, hint: t("stats.card.startedNotFinished") },
     {
-      label: "Titles rated",
+      label: t("stats.card.streak"),
+      value: t("time.d", { n: s.current_streak_days }),
+      hint: t("stats.card.best", { value: t("time.d", { n: s.longest_streak_days }) }),
+    },
+    { label: t("stats.card.activeDays"), value: s.active_days },
+    { label: t("stats.card.watchlist"), value: s.watchlist_count },
+    { label: t("stats.card.favorites"), value: s.favorites_count },
+    {
+      label: t("stats.card.rated"),
       value: s.ratings_count,
-      hint: s.average_rating != null ? `Avg ${s.average_rating}/10` : "No ratings yet",
+      hint: s.average_rating != null ? t("stats.card.avgRating", { value: s.average_rating }) : t("stats.card.noRatings"),
     },
     {
-      label: "Providers used",
+      label: t("stats.card.providers"),
       value: s.providers_used,
-      hint: s.top_provider ? `Most: ${providerLabel(s.top_provider)}` : "",
+      hint: s.top_provider ? t("stats.card.topProvider", { name: providerLabel(s.top_provider) }) : "",
     },
-    { label: "Followers", value: s.followers_count, hint: `Following ${s.following_count}` },
-    { label: "Shares sent", value: s.shares_sent, hint: `${s.reactions_received} reactions received` },
+    { label: t("stats.card.followers"), value: s.followers_count, hint: t("stats.card.following", { count: s.following_count }) },
+    { label: t("stats.card.sharesSent"), value: s.shares_sent, hint: t("stats.card.reactions", { count: s.reactions_received }) },
   ];
 }
 
 function BadgeCard({ badge: b }: { badge: Badge }): JSX.Element {
+  useT();
   const pct = b.threshold > 0 ? Math.min(100, Math.round((b.progress / b.threshold) * 100)) : 0;
-  const meta = b.earned ? `Earned ${relativeDate(b.earned_at)}` : `${b.progress} / ${b.threshold}`;
+  const meta = b.earned ? t("stats.earned", { when: relativeDate(b.earned_at) }) : `${b.progress} / ${b.threshold}`;
   return (
     <div className={`badge-card ${b.earned ? "earned" : "locked"}`} title={b.description}>
       <div className="badge-icon">{b.icon}</div>

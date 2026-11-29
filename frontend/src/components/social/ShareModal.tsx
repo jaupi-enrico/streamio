@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { api } from "../../lib/auth";
+import { t, useT } from "../../lib/i18n";
 
 export interface ShareContent {
   provider: string;
@@ -154,6 +155,7 @@ export function ShareModalHost({ children }: { children: ReactNode }): JSX.Eleme
 }
 
 function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void }): JSX.Element {
+  useT();
   const { content, clip } = state;
   const [recipients, setRecipients] = useState<Map<string, string>>(() => new Map());
   const [query, setQuery] = useState("");
@@ -190,7 +192,7 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
   }, [query]);
 
   function pick(user: UserHit) {
-    setRecipients((prev) => new Map(prev).set(user.id, user.display_name || "User"));
+    setRecipients((prev) => new Map(prev).set(user.id, user.display_name || t("social.user")));
     setQuery("");
     setResults([]);
   }
@@ -206,7 +208,7 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
   async function send() {
     setError(null);
     if (recipients.size === 0) {
-      setError("Pick at least one person to share with.");
+      setError(t("share.pickOne"));
       return;
     }
     setSending(true);
@@ -244,7 +246,7 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
     >
       <style>{CLIP_STYLE}</style>
       <div style={S.card}>
-        <div style={S.title}>Share</div>
+        <div style={S.title}>{t("share.title")}</div>
         <div style={S.summary}>{content.summary || ""}</div>
 
         {clip && (
@@ -252,11 +254,11 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
             <div style={S.clipModes}>
               <label style={S.clipMode}>
                 <input type="radio" name="socialClipMode" checked={!wholeEpisode} onChange={() => setWholeEpisode(false)} />{" "}
-                Share a clip
+                {t("share.clipMode")}
               </label>
               <label style={S.clipMode}>
                 <input type="radio" name="socialClipMode" checked={wholeEpisode} onChange={() => setWholeEpisode(true)} />{" "}
-                Whole episode
+                {t("share.wholeEpisode")}
               </label>
             </div>
             {!wholeEpisode && (
@@ -290,7 +292,7 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
                   />
                 </div>
                 <div style={S.clipLabel}>
-                  Clip: {formatClipTime(clipStart)} – {formatClipTime(clipEnd)}
+                  {t("share.clip", { start: formatClipTime(clipStart), end: formatClipTime(clipEnd) })}
                 </div>
               </>
             )}
@@ -299,7 +301,7 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
 
         <input
           type="text"
-          placeholder="Search people by name…"
+          placeholder={t("share.searchPeople")}
           style={S.search}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -320,7 +322,7 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
           ))}
         </div>
         <textarea
-          placeholder="Add a message (optional)"
+          placeholder={t("share.messagePh")}
           style={S.message}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
@@ -328,10 +330,10 @@ function ShareModal({ state, onClose }: { state: OpenState; onClose: () => void 
         {error && <div style={S.error}>{error}</div>}
         <div style={S.actions}>
           <button type="button" style={S.cancel} onClick={onClose}>
-            Cancel
+            {t("common.cancel")}
           </button>
           <button type="button" style={S.send} disabled={sending} onClick={() => void send()}>
-            {sending ? "Sending…" : "Send"}
+            {sending ? t("share.sending") : t("share.send")}
           </button>
         </div>
       </div>
@@ -349,7 +351,7 @@ function ResultRow({ user, onPick }: { user: UserHit; onPick: (u: UserHit) => vo
       onMouseLeave={() => setHover(false)}
       onClick={() => onPick(user)}
     >
-      {user.display_name || "User"}
+      {user.display_name || t("social.user")}
     </div>
   );
 }

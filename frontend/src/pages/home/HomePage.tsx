@@ -23,6 +23,7 @@ import { getName, groupFamilies, type ProviderFamilyView } from "../../lib/provi
 import { getSelectedProvider, setSelectedProvider } from "../../lib/provider-selection";
 import { isSeries, showMeta } from "../../lib/show-meta";
 import type { HomeCategory, ListItem, ProvidersResponse } from "../../lib/types";
+import { t, useT } from "../../lib/i18n";
 import "./home.css";
 
 /** Hero items may carry a couple of fields no model declares; read if present. */
@@ -56,7 +57,7 @@ function FeatThumb({ banner, poster }: { banner: string; poster: string }): JSX.
     );
   }
   return (
-    <img
+    <img referrerPolicy="no-referrer"
       className="feat-thumb-img"
       src={src}
       alt=""
@@ -66,17 +67,18 @@ function FeatThumb({ banner, poster }: { banner: string; poster: string }): JSX.
 }
 
 function FeatCard({ item, provider }: { item: ListItem; provider: string }): JSX.Element {
+  useT();
   const meta = showMeta(item, 4);
   return (
     <AppLink to={detailsPath(item.id, provider)} className="feat-card">
       <div className="feat-thumb">
         <FeatThumb banner={item.banner || ""} poster={item.poster || ""} />
         {item.rating ? <div className="feat-thumb-rating">★ {item.rating}</div> : null}
-        <div className="feat-thumb-kind">{isSeries(item) ? "Series" : "Movie"}</div>
+        <div className="feat-thumb-kind">{isSeries(item) ? t("meta.kind.series") : t("meta.kind.film")}</div>
         <div className="feat-thumb-overlay" />
       </div>
       <div className="feat-body">
-        <div className="feat-title">{item.title || "Unknown"}</div>
+        <div className="feat-title">{item.title || t("common.unknown")}</div>
         {meta && <div className="feat-meta">{meta}</div>}
       </div>
     </AppLink>
@@ -84,6 +86,7 @@ function FeatCard({ item, provider }: { item: ListItem; provider: string }): JSX
 }
 
 function PortraitCard({ item, provider }: { item: ListItem; provider: string }): JSX.Element {
+  useT();
   const poster = item.poster || "";
   // The overlay sits over the poster and has less room than the body line.
   const meta = showMeta(item);
@@ -102,16 +105,16 @@ function PortraitCard({ item, provider }: { item: ListItem; provider: string }):
             {item.rating}
           </div>
         ) : null}
-        <div className="card-kind">{isSeries(item) ? "Series" : "Movie"}</div>
+        <div className="card-kind">{isSeries(item) ? t("meta.kind.series") : t("meta.kind.film")}</div>
         <div className="card-overlay" />
         <div className="card-info">
           <div className="card-play">▶</div>
-          <div className="card-title">{item.title || "Unknown"}</div>
+          <div className="card-title">{item.title || t("common.unknown")}</div>
           {overlayMeta && <div className="card-meta">{overlayMeta}</div>}
         </div>
       </div>
       <div className="card-body">
-        <div className="card-body-title">{item.title || "Unknown"}</div>
+        <div className="card-body-title">{item.title || t("common.unknown")}</div>
         {meta && <div className="card-body-meta">{meta}</div>}
       </div>
     </AppLink>
@@ -146,7 +149,7 @@ function HeroImage({ item }: { item: HeroItem }): JSX.Element {
   return (
     <div className="hero-bg-img" id="heroBgImg" style={{ opacity: banner || poster ? 1 : 0 }}>
       {src && (
-        <img
+        <img referrerPolicy="no-referrer"
           src={src}
           alt=""
           style={{
@@ -179,7 +182,7 @@ const SAVED_STYLE: CSSProperties = {
 type HeroState =
   | { kind: "loading" }
   | { kind: "items"; items: HeroItem[] }
-  | { kind: "message"; desc: string; action: { to: string; label: string } };
+  | { kind: "message"; descKey: string; action: { to: string; labelKey: string } };
 
 function Hero({
   hero,
@@ -194,6 +197,7 @@ function Hero({
   watchlist: (showId: string) => { saved: boolean; pending: boolean };
   onWatchlist: (showId: string) => void;
 }): JSX.Element {
+  useT();
   const items = hero.kind === "items" ? hero.items.slice(0, 5) : [];
   const [idx, setIdx] = useState(0);
   const [rotation, setRotation] = useState(0); // bumped to restart the timer
@@ -221,8 +225,8 @@ function Hero({
 
   const item = items[idx];
 
-  let badge = "Trending Now";
-  let title = "Loading…";
+  let badge = t("home.trending");
+  let title = t("common.loading");
   let desc = "";
   let meta: JSX.Element | null = null;
   let actions: JSX.Element = (
@@ -233,16 +237,16 @@ function Hero({
   );
 
   if (hero.kind === "message") {
-    title = "Welcome to Streamio";
-    desc = hero.desc;
+    title = t("home.welcome");
+    desc = t(hero.descKey);
     actions = (
       <AppLink to={hero.action.to} className="btn btn-primary">
-        {hero.action.label}
+        {t(hero.action.labelKey)}
       </AppLink>
     );
   } else if (item) {
-    badge = item.genres?.[0] ? `${item.genres[0].name}` : "Trending Now";
-    title = item.title || "Unknown";
+    badge = item.genres?.[0] ? `${item.genres[0].name}` : t("home.trending");
+    title = item.title || t("common.unknown");
     desc = item.description || item.overview || "";
     meta = (
       <>
@@ -251,7 +255,7 @@ function Hero({
             <span className="hero-rating">★ {item.rating}</span>
           </span>
         ) : null}
-        {item.runtime ? <span className="hero-meta-item">⏱ {item.runtime} min</span> : null}
+        {item.runtime ? <span className="hero-meta-item">⏱ {t("meta.minutes", { n: item.runtime })}</span> : null}
         {item.year ? (
           <span className="hero-meta-item">
             <IconCalendar /> {item.year}
@@ -263,7 +267,7 @@ function Hero({
     actions = (
       <>
         <AppLink to={detailsPath(item.id, provider)} className="btn btn-primary">
-          ▶ Watch Now
+          {t("home.watchNow")}
         </AppLink>
         <button
           className="btn btn-secondary"
@@ -271,7 +275,7 @@ function Hero({
           disabled={wl.pending}
           onClick={() => onWatchlist(item.id)}
         >
-          {wl.saved ? "✓ In Watchlist" : "+ Watchlist"}
+          {wl.saved ? t("home.inWatchlist") : t("home.addWatchlist")}
         </button>
       </>
     );
@@ -332,6 +336,7 @@ function ProviderBar({
   active: string;
   onSelect: (slug: string) => void;
 }): JSX.Element {
+  useT();
   const [open, setOpen] = useState(false);
   const select = useRef<HTMLDivElement>(null);
 
@@ -352,11 +357,11 @@ function ProviderBar({
 
   const family = families?.find((f) => f.languages.some((l) => l.slug === active)) ?? null;
   const lang = family?.languages.find((l) => l.slug === active);
-  const triggerName = families === null ? "Loading…" : family?.displayName || active || "Select a source";
+  const triggerName = families === null ? t("common.loading") : family?.displayName || active || t("home.selectSource");
 
   return (
     <div className="provider-bar" id="providerBar">
-      <span className="provider-label">Source</span>
+      <span className="provider-label">{t("home.source")}</span>
       <div className="provider-select" id="providerSelect" ref={select}>
         <button
           type="button"
@@ -413,7 +418,7 @@ function ProviderBar({
                   <span className="provider-option-desc">{f.description || ""}</span>
                 </span>
                 {f.languages.length > 1 && (
-                  <span className="provider-option-langs">{`${f.languages.length} languages`}</span>
+                  <span className="provider-option-langs">{t("home.languages", { count: f.languages.length })}</span>
                 )}
                 <span className="provider-option-check">{isActive ? "✓" : ""}</span>
               </button>
@@ -515,13 +520,14 @@ function ContinueCard({
   entry: ContinueEntry;
   providerLabel: (slug: string) => string;
 }): JSX.Element {
+  useT();
   const { row: h, show } = entry;
   const pct =
     (h.progress_seconds ?? 0) > 0 && (h.duration_seconds ?? 0) > 0
       ? Math.min(100, ((h.progress_seconds as number) / (h.duration_seconds as number)) * 100)
       : 0;
   // A movie has no episode at all.
-  const epLabel = h.episode_label ?? (h.episode_id ? `Ep. ${h.episode_id}` : "Resume");
+  const epLabel = h.episode_label ?? (h.episode_id ? t("meta.episodeShort", { n: h.episode_id }) : t("home.resume"));
   const title = show?.title ?? h.show_id;
   const poster = show?.poster ?? show?.posterUrl ?? "";
   const rating = show?.rating ?? null;
@@ -560,7 +566,7 @@ function ContinueCard({
           <div className="card-title">{title}</div>
           <div className="card-meta">
             {epLabel}
-            {runtime ? ` · ${runtime} min` : ""}
+            {runtime ? ` · ${t("meta.minutes", { n: runtime })}` : ""}
           </div>
         </div>
         {pct > 0 ? (
@@ -603,7 +609,8 @@ function Skeletons(): JSX.Element {
 }
 
 export default function HomePage(): JSX.Element {
-  usePageScope("home", "Streamio - Home", "opsz");
+  const { t } = useT();
+  usePageScope("home", t("home.tabTitle"), "opsz");
 
   const [prefs, setPrefs] = useState<Preferences>(getPreferences);
   const [families, setFamilies] = useState<ProviderFamilyView[] | null>(null);
@@ -716,7 +723,7 @@ export default function HomePage(): JSX.Element {
 
   async function toggleWatchlist(showId: string) {
     if (!active) {
-      toast("Select a provider first.", "error");
+      toast(t("home.selectProviderFirst"), "error");
       return;
     }
     if (!getAccessToken()) {
@@ -748,14 +755,14 @@ export default function HomePage(): JSX.Element {
           method: "DELETE",
         });
         setSaved(false);
-        toast("Removed from watchlist.");
+        toast(t("home.watchlistRemoved"));
       } else {
         await api("/api/account/watchlist", { method: "POST", body: { provider, show_id: showId } });
         setSaved(true);
-        toast("Added to watchlist! ✓");
+        toast(t("home.watchlistAdded"));
       }
     } catch (err) {
-      toast(`Could not update watchlist: ${err instanceof Error ? err.message : String(err)}`, "error");
+      toast(t("home.watchlistFailed", { error: err instanceof Error ? err.message : String(err) }), "error");
     } finally {
       setPending(false);
     }
@@ -784,23 +791,23 @@ export default function HomePage(): JSX.Element {
     if (!categories.length) {
       return {
         kind: "message",
-        desc: "Select a provider above to get started.",
-        action: { to: "/providers", label: "Browse Providers" },
+        descKey: "home.pickProvider",
+        action: { to: "/providers", labelKey: "home.browseProviders" },
       };
     }
     const featCat = categories.find((c) => isFeatured(c.name)) ?? categories[0];
     return featCat?.list?.length
       ? { kind: "items", items: featCat.list }
-      : { kind: "message", desc: "Your unified streaming platform.", action: { to: "/catalog", label: "Browse Catalog" } };
+      : { kind: "message", descKey: "home.tagline", action: { to: "/catalog", labelKey: "home.browseCatalog" } };
   }, [home.data]);
 
   let rows: JSX.Element | JSX.Element[] = <Skeletons />;
   if (home.isError) {
-    rows = <div className="empty-row">Failed to load content: {home.error.message}</div>;
+    rows = <div className="empty-row">{t("home.loadFailed", { error: home.error.message })}</div>;
   } else if (home.data) {
     const categories = home.data;
     if (!categories.length) {
-      rows = <div className="empty-row">No content available for this provider.</div>;
+      rows = <div className="empty-row">{t("home.noContent")}</div>;
     } else {
       const sorted = [...categories.filter((c) => isFeatured(c.name)), ...categories.filter((c) => !isFeatured(c.name))];
       rows = sorted
@@ -811,14 +818,14 @@ export default function HomePage(): JSX.Element {
             <div className="row" key={`${category.name}-${i}`}>
               <div className="row-header">
                 <div className="row-left">
-                  <div className="row-title">{category.name || "Unnamed"}</div>
+                  <div className="row-title">{category.name || t("catalog.unnamed")}</div>
                   <span className="row-count">{category.list?.length}</span>
                 </div>
                 <AppLink
                   to={`/catalog${active ? `?provider=${encodeURIComponent(active)}` : ""}`}
                   className="row-see-all"
                 >
-                  See all →
+                  {t("home.seeAll")}
                 </AppLink>
               </div>
               <Rail>
@@ -856,10 +863,10 @@ export default function HomePage(): JSX.Element {
         <div className="row" id="continueRow" style={{ display: continueEntries.length ? "block" : "none" }}>
           <div className="row-header">
             <div className="row-left">
-              <div className="row-title">Continue Watching</div>
+              <div className="row-title">{t("home.continueWatching")}</div>
             </div>
             <AppLink to="/account#history" className="row-see-all">
-              See all →
+              {t("home.seeAll")}
             </AppLink>
           </div>
           <Rail id="continueRail">

@@ -1,18 +1,19 @@
 import type { CSSProperties, JSX } from "react";
 import { useShareBadge } from "../../hooks/useShareBadge";
+import { useT } from "../../lib/i18n";
 import { logout } from "../../lib/auth";
 import { AppLink } from "./AppLink";
 import { NotifBadge } from "./NotifBadge";
 
 export type NavKey = "home" | "catalog" | "search" | "providers" | "rooms" | "account";
 
-const LINKS: { key: NavKey; to: string; label: string }[] = [
-  { key: "home", to: "/", label: "Home" },
-  { key: "catalog", to: "/catalog", label: "Catalog" },
-  { key: "search", to: "/search", label: "Search" },
-  { key: "providers", to: "/providers", label: "Providers" },
-  { key: "rooms", to: "/rooms", label: "Rooms" },
-  { key: "account", to: "/account", label: "Account" },
+const LINKS: { key: NavKey; to: string }[] = [
+  { key: "home", to: "/" },
+  { key: "catalog", to: "/catalog" },
+  { key: "search", to: "/search" },
+  { key: "providers", to: "/providers" },
+  { key: "rooms", to: "/rooms" },
+  { key: "account", to: "/account" },
 ];
 
 const RED: CSSProperties = { color: "var(--red)" };
@@ -46,6 +47,7 @@ interface Props {
  */
 export function TopNav({ id, className, active, activeStyle = "class", omit = [], signOut = false, badge = true }: Props): JSX.Element {
   const unread = useShareBadge(badge);
+  const { t } = useT();
   return (
     <nav id={id} className={className}>
       <AppLink to="/" className="brand">
@@ -61,7 +63,7 @@ export function TopNav({ id, className, active, activeStyle = "class", omit = []
                 className={isActive && activeStyle === "class" ? "active" : undefined}
                 style={isActive && activeStyle === "red" ? RED : undefined}
               >
-                {l.label}
+                {t(`nav.${l.key}`)}
                 {l.key === "account" && <NotifBadge count={unread} />}
               </AppLink>
             </li>
@@ -78,7 +80,7 @@ export function TopNav({ id, className, active, activeStyle = "class", omit = []
                 void logout();
               }}
             >
-              Sign Out
+              {t("nav.signOut")}
             </a>
           </li>
         )}

@@ -7,6 +7,7 @@ import { useEffect, useState, type JSX, type ReactNode } from "react";
 import { AppLink } from "../../components/layout/AppLink";
 import { usePageScope } from "../../hooks/usePageScope";
 import { pageHref } from "../../lib/pages";
+import { t } from "../../lib/i18n";
 import "./auth-pages.css";
 
 export function AuthShell({ title, children }: { title: string; children: ReactNode }): JSX.Element {
@@ -81,5 +82,5 @@ export function useRedirectToLogin(active: boolean): string {
     }, 1000);
     return () => clearInterval(tick);
   }, [active]);
-  return active ? `Redirecting in ${left}s…` : "";
+  return active ? t("auth.redirecting", { seconds: left }) : "";
 }

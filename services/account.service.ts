@@ -11,6 +11,7 @@ import {
   REFRESH_TTL_SECONDS,
 } from "../auth/jwt.js";
 import type { OAuthProfile } from "../auth/oauth.js";
+import { RegistrationService } from "./registration.service.js";
 import { MailService } from "./mail.service.js";
 
 // ── Types ────────────────────────────────────────────────────
@@ -228,7 +229,13 @@ export class AccountService {
 
   // ── OAuth upsert ──────────────────────────────────────────
 
-  async upsertOAuthUser(profile: OAuthProfile): Promise<User> {
+  /**
+   * `inviteCode` only matters when this sign-in would *create* an account in
+   * invite-only mode (see RegistrationService). Signing in to an existing
+   * account, or linking to one, never needs it. Throws `RegistrationError`
+   * when a new account isn't allowed.
+   */
+  async upsertOAuthUser(profile: OAuthProfile, inviteCode?: string): Promise<User> {
     // Check if oauth_account already exists
     const existing = await this.db.query<{ user_id: string }>(
       `SELECT user_id FROM oauth_accounts
@@ -341,13 +348,23 @@ export class AccountService {
           });
       }
     } else {
-      const newUser = await this.db.query<{ id: string }>(
-        `INSERT INTO users (email, display_name, avatar_url, email_verified)
-         VALUES ($1, $2, $3, TRUE)
-         RETURNING id`,
-        [profile.email, profile.displayName, profile.avatarUrl ?? null]
-      );
-      userId = newUser.rows[0].id;
+      // The one place a provider sign-in creates an account, so the one place
+      // it has to ask whether sign-ups are allowed.
+      const registration = new RegistrationService(this.db);
+      const grant = await registration.authorize(inviteCode);
+      try {
+        const newUser = await this.db.query<{ id: string }>(
+          `INSERT INTO users (email, display_name, avatar_url, email_verified)
+           VALUES ($1, $2, $3, TRUE)
+           RETURNING id`,
+          [profile.email, profile.displayName, profile.avatarUrl ?? null]
+        );
+        userId = newUser.rows[0].id;
+      } catch (err) {
+        await registration.refund(grant);
+        throw err;
+      }
+      await registration.recordRedemption(grant, userId).catch(() => {});
     }
 
     await this.db.query(

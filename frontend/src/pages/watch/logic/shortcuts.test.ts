@@ -4,7 +4,7 @@ import { buildShortcuts, findShortcut, shortcutGroups, type ShortcutActions } fr
 function actions(): ShortcutActions {
   const names: (keyof ShortcutActions)[] = [
     "togglePlayback", "goEpisode", "skipSegment", "seekBy", "seekToFraction", "adjustVolume", "toggleMute",
-    "cycleSubtitles", "stepRate", "setRate", "toggleFullscreen", "toggleTheater", "togglePip", "toggleShortcuts", "escape",
+    "cycleSubtitles", "stepRate", "setRate", "toggleFullscreen", "toggleTheater", "togglePip", "toggleStats", "toggleShortcuts", "escape",
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()])) as unknown as ShortcutActions;
 }
@@ -46,6 +46,6 @@ describe("shortcuts", () => {
   it("groups the help in table order", () => {
     const groups = shortcutGroups(buildShortcuts(actions(), () => 10));
     expect(groups.map((g) => g.name)).toEqual(["Playback", "Seeking", "Audio", "Speed", "Display"]);
-    expect(groups.reduce((n, g) => n + g.items.length, 0)).toBe(25);
+    expect(groups.reduce((n, g) => n + g.items.length, 0)).toBe(26);
   });
 });

@@ -114,6 +114,26 @@ The receiver logs its environment and every state transition to `GET /api/cast-l
 Known-good CAF build is logged as `[R][env] caf=…` at boot; the `v3` gstatic URL is a rolling
 channel, so record what worked if you ever need to bisect.
 
+## Returning from a dead tunnel hostname
+
+Behind a front end that hands the install a fresh hostname on each restart (a quick tunnel reached
+through a stable DDNS address that 302s to it), every old tab, bookmark and history entry points
+at a hostname that stops existing. With `REDIRECT_URL` set, the page registers a service worker,
+`/tunnel-sw.js`, on each hostname it is served from. When a later page load on that hostname
+can't reach the network, or Cloudflare answers with its own tunnel error (520–527, 530), the
+worker redirects to the same path and query under `APP_URL`, and the stable address forwards it
+to the live hostname.
+
+- **Page navigations only.** API calls, media segments and assets never pass through it.
+- **The target is `APP_URL`, from server config**, never something the browser picked up (a query
+  parameter, the referrer). Those are forgeable, and a forged one would become that browser's
+  redirect target for good.
+- **It only rescues hostnames visited after it shipped.** A dead origin that never installed the
+  worker has nothing to run.
+- Unset `REDIRECT_URL` and the script 404s and the page unregisters any copy it finds.
+- Sign-in doesn't carry over: each hostname is a separate origin, so its storage and refresh
+  cookie are its own.
+
 ## Auto-Shutdown / Power Control
 
 Streamio can track its own idle time and request that the host machine be powered off after N
@@ -246,3 +266,104 @@ Implementation: `database/migrations/003_stats_badges.sql` (`user_stats`, `user_
 `user_badges`), `services/stats.service.ts`, `services/badges.catalog.ts`, the two routes in
 `routes/account.router.ts`, and the Stats tab in `public/account.html` /
 `public/scripts/account.js` / `public/styles/account.css`.
+
+## Audio tracks, subtitles and seek previews
+
+A local title is converted to HLS by `services/transcode.service.ts`. Beyond the quality ladder it
+now keeps what a viewer needs from a multi-track upload:
+
+- **Audio tracks.** Every audio stream (up to 8) is encoded once as stereo AAC and published as an
+  alternate-audio rendition shared by all quality rungs, so a viewer changes language without
+  changing quality. The player has an *Audio* menu when there are two or more; the
+  `preferred_audio_lang` preference picks one at start. Unset, the file's own default track plays.
+- **Subtitles.** Text subtitle streams in the upload (SRT, ASS/SSA, mov_text, WebVTT) are extracted
+  to WebVTT and listed in the master playlist. An admin can also attach a `.srt`/`.vtt`/`.ass`
+  per file (File details → Add subtitles); Latin-1 files are converted to UTF-8 on the way in.
+  Picture-based subtitles (PGS, DVD) can't be converted — upload a text file for that language.
+  Each VTT carries an `X-TIMESTAMP-MAP` measured from the real first segment, because ffmpeg's
+  MPEG-TS output starts ~1.4 s into the PTS timeline and cues would otherwise appear that much early.
+- **Seek-bar previews.** Sprite sheets (160 px frames, 10×10 per sheet) plus `thumbs/thumbs.vtt`
+  are generated next to the playlists; the player finds them by deriving the URL from
+  `master.m3u8`. A file without them (converted before this, or any other source) just shows the
+  time tooltip.
+
+`master.base.m3u8` is ffmpeg's own master; `master.m3u8` is rebuilt from it plus the file's
+subtitle rows every time a track is added or removed. A file converted before this existed has no
+audio group, no subtitles and no previews until it is uploaded again (the original is deleted after
+a successful conversion).
+
+## Conversion queue and library admin
+
+`/admin/local-provider` shows a stats header (titles, playable hours, disk used/free), a live
+conversion queue (stage and percentage of the running job, cancel, remove, *move to top*), and the
+library as a grid, a sortable/filterable table with bulk delete and bulk retry, or a collections
+editor. *File details* shows what was found in the upload (codecs, resolution, tracks).
+
+- The queue is in memory, but jobs aren't lost with it: at boot every file left `pending` or
+  `transcoding` whose original still exists is re-enqueued; one whose original is gone is failed
+  rather than left spinning.
+- Cancelling stops ffmpeg; the file becomes *failed — Cancelled* and Retry works. Deleting a title
+  cancels its running encode first, so ffmpeg doesn't recreate the directory being deleted.
+
+## Collections and playlists
+
+- **Collections** are admin-curated and server-wide: rows on the home page after *Recently added*
+  (e.g. "Christmas"), in the order set on the admin page. An empty collection isn't shown. Editing
+  one drops the provider's cached home response so the change is visible at once.
+- **Playlists** are per user, private and ordered (`/api/playlists`, up to 50 playlists of 500
+  titles). Items are `{provider, show_id}` like the watchlist, so a playlist can mix sources. Manage
+  them in Account → Playlists; "＋ Playlist" on a title's page adds it to one. An 18+ title the
+  viewer can't see is left out, as in the other library views.
+
+## Playback quality options
+
+Beyond the quality menu and default quality: a **stats overlay** (key `D`: resolution, bitrate,
+connection estimate, buffer, dropped frames, tracks, direct vs. proxied), a **maximum automatic
+quality** preference (caps what *Auto* picks, e.g. 480p to save data; a manual choice can still go
+higher), and a **sleep timer** (15/30/60 min, or stop after the current episode).
+
+## Sign-ups: open, invite-only or closed
+
+Account → Admin → **Sign-ups** sets who may create an account. In *invite only*, an admin makes
+codes (`XXXXX-XXXXX`, with a use limit and an expiry) and shares a link
+(`/login?invite=CODE`) that opens the sign-up form with the code filled in. The rule applies to
+both email sign-ups and a first-time Google/Discord sign-in (the code rides through the OAuth
+`state`). Existing accounts are never affected.
+
+- A code's use is taken in a single `UPDATE … WHERE uses < max_uses`, so two people racing for the
+  last use can't both win; if the account then can't be created (email already taken) the use is
+  given back.
+- Refusals are `403` with `code` = `REGISTRATION_CLOSED`, `INVITE_REQUIRED` or `INVITE_INVALID`.
+  **The Flutter app lives outside this repo and needs a matching update** to send `invite_code` and
+  to show these.
+- Codes are stored as typed (the admin sees them again to copy links); the table is admin-only.
+
+## Metrics and audit log
+
+- **Metrics.** With `METRICS_TOKEN` set, `GET /internal/metrics` serves Prometheus text: request
+  counts and latency by route *template*, cache hit/stale/miss, cast-proxy retries, Postgres pool,
+  transcode queue, open room sockets, library files by status, plus Node process metrics. The admin
+  *Health* card shows a few of the same numbers.
+- **Audit log.** Every successful admin mutation (settings, library, collections, invites, sign-up
+  mode) is recorded with who, when, from where and the redacted request body; account creation and
+  deletion too. Secret-looking keys (`secret`, `token`, `password`, `code`, `api_key`…) are replaced
+  with `[redacted]` before storage. Entries older than `AUDIT_RETENTION_DAYS` are pruned daily. Read
+  it under Account → Admin → Audit log.
+
+## Languages
+
+The interface is available in English, Italian, Spanish and French (Account → Preferences →
+Language; *Browser language* follows the browser). The default is English — the site's language
+before there was a choice — so nobody's UI changes until they pick one.
+
+Strings live in `frontend/src/locales/<lang>.json` as flat keys; `en.json` is the source and the
+fallback, so a missing translation shows English, never a blank. Plurals use `_one`/`_other` key
+pairs through `Intl.PluralRules`. A test asserts every language has exactly the keys English has,
+with the same `{placeholders}`.
+
+**The Italian, Spanish and French catalogs are machine-written and have not been reviewed by a
+native speaker.** Not everything is translated yet: converted are the navigation, sign-in/sign-up,
+account tabs, preferences, playlists, the admin settings cards, the library admin panels, the title
+page and the whole watch player. Still English: home, catalog, search, providers, rooms, the TV
+sign-in, the social/stats/history/profile tabs, the watch page's episode/room/cast panels, page
+titles, server error messages and email templates.

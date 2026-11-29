@@ -1,6 +1,7 @@
 /** Profile settings: display name, avatar, password and the danger zone. */
 import { useEffect, useState, type JSX } from "react";
 import { api } from "../../lib/auth";
+import { t, useT } from "../../lib/i18n";
 import type { AccountUser } from "./types";
 
 type Toast = (msg: string, type?: "success" | "error") => void;
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Props): JSX.Element {
+  useT();
   const [displayName, setDisplayName] = useState(user.display_name || "");
   const [avatarUrl, setAvatarUrl] = useState(user.avatar_url || "");
   const [saving, setSaving] = useState(false);
@@ -38,7 +40,7 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
         },
       });
       onUserChanged(updated);
-      toast("Profile saved!");
+      toast(t("profile.saved"));
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
@@ -47,38 +49,38 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
   }
 
   function changePassword(): void {
-    if (!newPw || !confirmPw) return toast("Fill in new password fields.", "error");
-    if (newPw !== confirmPw) return toast("Passwords do not match.", "error");
-    if (newPw.length < 8) return toast("Password must be at least 8 characters.", "error");
+    if (!newPw || !confirmPw) return toast(t("profile.err.fill"), "error");
+    if (newPw !== confirmPw) return toast(t("profile.err.mismatch"), "error");
+    if (newPw.length < 8) return toast(t("profile.err.short"), "error");
     // Password change would go via a dedicated endpoint not in this scope
-    toast("Password change not yet wired to an endpoint.", "error");
+    toast(t("profile.err.notWired"), "error");
   }
 
   return (
     <>
       <div className="section-head">
         <div>
-          <div className="section-title">Profile Settings</div>
-          <div className="section-sub">Manage your display name and avatar</div>
+          <div className="section-title">{t("profile.title")}</div>
+          <div className="section-sub">{t("profile.sub")}</div>
         </div>
       </div>
 
       <div className="card">
-        <div className="card-title">Display Information</div>
+        <div className="card-title">{t("profile.displayInfo")}</div>
         <div className="form-grid">
           <div className="field">
-            <label className="field-label">Display Name</label>
+            <label className="field-label">{t("profile.displayName")}</label>
             <input
               className="field-input"
               type="text"
               id="displayName"
-              placeholder="How you appear to others"
+              placeholder={t("profile.displayNamePh")}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </div>
           <div className="field">
-            <label className="field-label">Email</label>
+            <label className="field-label">{t("profile.email")}</label>
             <input
               className="field-input"
               type="email"
@@ -89,10 +91,10 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
               value={user.email}
               readOnly
             />
-            <span className="field-hint">Email cannot be changed here.</span>
+            <span className="field-hint">{t("profile.emailHint")}</span>
           </div>
           <div className="field" style={{ gridColumn: "1/-1" }}>
-            <label className="field-label">Avatar URL</label>
+            <label className="field-label">{t("profile.avatarUrl")}</label>
             <input
               className="field-input"
               type="url"
@@ -101,12 +103,12 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
               value={avatarUrl}
               onChange={(e) => setAvatarUrl(e.target.value)}
             />
-            <span className="field-hint">Paste a direct link to an image (JPG, PNG, WebP).</span>
+            <span className="field-hint">{t("profile.avatarHint")}</span>
           </div>
         </div>
         <div className="form-actions">
           <button className="btn btn-primary" id="saveProfileBtn" disabled={saving} onClick={() => void save()}>
-            {saving ? "Saving…" : "Save Changes"}
+            {saving ? t("profile.saving") : t("profile.save")}
           </button>
           <button
             className="btn btn-ghost"
@@ -116,16 +118,16 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
               setAvatarUrl(user.avatar_url || "");
             }}
           >
-            Discard
+            {t("profile.discard")}
           </button>
         </div>
       </div>
 
       <div className="card">
-        <div className="card-title">Password &amp; Security</div>
+        <div className="card-title">{t("profile.security")}</div>
         <div className="form-grid">
           <div className="field">
-            <label className="field-label">Current Password</label>
+            <label className="field-label">{t("profile.currentPw")}</label>
             <input
               className="field-input"
               type="password"
@@ -137,23 +139,23 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
           </div>
           <div style={{ display: "none" }} id="pwSpacer" />
           <div className="field">
-            <label className="field-label">New Password</label>
+            <label className="field-label">{t("profile.newPw")}</label>
             <input
               className="field-input"
               type="password"
               id="newPw"
-              placeholder="Min. 8 characters"
+              placeholder={t("profile.minChars")}
               value={newPw}
               onChange={(e) => setNewPw(e.target.value)}
             />
           </div>
           <div className="field">
-            <label className="field-label">Confirm Password</label>
+            <label className="field-label">{t("profile.confirmPw")}</label>
             <input
               className="field-input"
               type="password"
               id="confirmPw"
-              placeholder="Repeat new password"
+              placeholder={t("profile.repeatPw")}
               value={confirmPw}
               onChange={(e) => setConfirmPw(e.target.value)}
             />
@@ -161,18 +163,16 @@ export function ProfileTab({ user, onUserChanged, toast, onDeleteAccount }: Prop
         </div>
         <div className="form-actions">
           <button className="btn btn-primary" id="changePwBtn" onClick={changePassword}>
-            Update Password
+            {t("profile.updatePw")}
           </button>
         </div>
       </div>
 
       <div className="danger-card">
-        <div className="danger-title">Danger Zone</div>
-        <div className="danger-desc">
-          Permanently delete your account and all associated data. This cannot be undone.
-        </div>
+        <div className="danger-title">{t("profile.danger")}</div>
+        <div className="danger-desc">{t("profile.dangerDesc")}</div>
         <button className="btn btn-danger" id="deleteAccountBtn" onClick={onDeleteAccount}>
-          Delete Account
+          {t("profile.deleteAccount")}
         </button>
       </div>
     </>

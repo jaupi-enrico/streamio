@@ -2,12 +2,14 @@ import { Router, type Request, type Response } from "express";
 import { AccountService } from "../services/account.service.js";
 import { requireAuth } from "../auth/middleware.js";
 import { apiLimiter } from "../auth/rateLimit.js";
+import { AuditService } from "../services/audit.service.js";
 import type { Redis } from "../database/redis.js";
 import type { Database } from "../database/db.js";
 import type { RoomService } from "../services/room.service.js";
 import type { RoomHub } from "../services/room-socket.service.js";
 import { AdultService } from "../services/adult.service.js";
-import { isAdultPreferenceKey } from "../core/models/AdultGate.js";
+import { isAdultPreferenceKey, allGatesOpen, anyGateOpen } from "../core/models/AdultGate.js";
+import { blockedGate, type AdultContext } from "../services/adult-filter.service.js";
 import { StatsService } from "../services/stats.service.js";
 import type { WebPlatformHandler } from "../PlatformHandler.js";
 
@@ -37,19 +39,89 @@ export function createAccountRouter(
   };
 
   /**
-   * A library row is only `{ provider, show_id }` — no `adult` flag to check
-   * here — so this can't hide an 18+ item up front the way `content.router.ts`
-   * does for a listing. It's a no-op today, kept as the one place that
-   * decision would go if a cheap per-row signal existed; a gated item is
-   * instead caught when the page hydrates each row through
-   * `GET /api/shows/:id`, which 403s and is treated as permanent (drop the
-   * row) by the frontend.
+   * Drops library rows (watchlist, favorites, ratings, history) whose title
+   * sits behind an 18+ gate this user hasn't opened. A row is only
+   * `{ provider, show_id }`, so each distinct title is looked up through the
+   * platform handler (Redis-cached) and judged by the same `blockedGate` the
+   * content routes use. A failed lookup keeps the row. `GET /api/shows/:id`
+   * remains the backstop: it 403s a gated title.
    */
   async function filterAdultRows<T extends LibraryRow>(
     userId: string,
     rows: T[]
   ): Promise<T[]> {
-    return rows;
+    if (!rows.length) return rows;
+
+    // Rows saved under a source this build no longer has (removed scrapers)
+    // can't be judged — there's no title to read a flag off — and can't be
+    // played either. Fail closed: hide them rather than let a possibly 18+
+    // title through. Nothing is deleted; they just stop being listed.
+    const registered = new Map<string, boolean>();
+    const isRegistered = (provider: string) => {
+      let ok = registered.get(provider);
+      if (ok === undefined) {
+        try {
+          ok = !!provider && !!platformHandler.getProviderByName(provider);
+        } catch {
+          ok = false;
+        }
+        registered.set(provider, ok);
+      }
+      return ok;
+    };
+    rows = rows.filter((r) => isRegistered(r.provider));
+    if (!rows.length) return rows;
+
+    const openGates = await adultService.openGates(userId);
+    const gatesByProvider = new Map<string, string[]>();
+    const gatesFor = (provider: string) => {
+      let g = gatesByProvider.get(provider);
+      if (!g) {
+        g = platformHandler.adultGatesFor(provider);
+        gatesByProvider.set(provider, g);
+      }
+      return g;
+    };
+
+    // A whole-provider 18+ source flags no individual titles, so the per-title
+    // check below can never catch it: it is hidden unless one of its gates (or
+    // the master) is open — the same rule the provider list applies.
+    rows = rows.filter(
+      (r) => !platformHandler.isAdultProvider(r.provider) || anyGateOpen(gatesFor(r.provider), openGates)
+    );
+    if (!rows.length) return rows;
+
+    // Providers whose every gate is open need no lookups at all.
+    const needsCheck = (provider: string) => !allGatesOpen(gatesFor(provider), openGates);
+
+    // One lookup per distinct title (cached by the platform handler). A lookup
+    // that fails keeps the row: a transient error must not empty the library,
+    // and the detail endpoint still 403s a gated title if it is opened.
+    const verdict = new Map<string, boolean>();
+    const keys = new Map<string, LibraryRow>();
+    for (const r of rows) {
+      if (needsCheck(r.provider)) keys.set(`${r.provider}\u0000${r.show_id}`, r);
+    }
+    const queue = [...keys.entries()];
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [key, r] = next;
+        try {
+          const show = await platformHandler.getShowDetails(r.provider, r.show_id);
+          const ctx: AdultContext = {
+            familyGates: gatesFor(r.provider),
+            openGates,
+            denylist: new Set(),
+          };
+          verdict.set(key, blockedGate(show, ctx) !== null);
+        } catch {
+          verdict.set(key, false);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, queue.length) }, worker));
+
+    return rows.filter((r) => !verdict.get(`${r.provider}\u0000${r.show_id}`));
   }
 
   /**
@@ -495,6 +567,9 @@ export function createAccountRouter(
       else roomHub.closeRoom(code, "owner_account_deleted");
     }
 
+    // Recorded first: the actor is about to stop existing, and the entry keeps
+    // their address so "who deleted this account" stays readable afterwards.
+    await new AuditService(db).record(req, "user.delete", { type: "user", id: userId });
     await service.deleteUser(userId);
     res.clearCookie("refresh_token", { path: "/api/auth/refresh" });
     res.json({ message: "Account deleted." });

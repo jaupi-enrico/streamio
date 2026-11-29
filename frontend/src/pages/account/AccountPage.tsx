@@ -11,10 +11,12 @@ import { NotifBadge } from "../../components/layout/NotifBadge";
 import { TopNav } from "../../components/layout/TopNav";
 import { useStatusToast } from "../../components/ui/Toast";
 import { useAdminAccess } from "../../hooks/useAdminAccess";
+import { useLoadPreferences } from "../../hooks/usePreferences";
 import { usePageScope } from "../../hooks/usePageScope";
 import { useShareBadge } from "../../hooks/useShareBadge";
 import { api, ApiError, loginHref, logout } from "../../lib/auth";
 import { appPageHref } from "../../lib/base";
+import { t, useT } from "../../lib/i18n";
 import { pageHref } from "../../lib/pages";
 import { AdminTab } from "./AdminTab";
 import { memberSince } from "./format";
@@ -22,6 +24,7 @@ import { LibraryGrid, HistoryTab, listCount, useListSnapshot } from "./LibraryTa
 import { LibraryList } from "./library-store";
 import { Modal } from "./Modal";
 import { PreferencesTab, savePreference } from "./PreferencesTab";
+import { PlaylistsTab } from "./PlaylistsTab";
 import { ProfileTab } from "./ProfileTab";
 import { SocialTab } from "./SocialTab";
 import { StatsTab } from "./StatsTab";
@@ -31,6 +34,7 @@ import {
   TabGear,
   TabHdd,
   TabHeart,
+  TabList,
   TabPeople,
   TabPerson,
   TabTrophy,
@@ -38,13 +42,17 @@ import {
 import type { AccountUser } from "./types";
 import "../account/account.css";
 
-type Tab = "watchlist" | "favorites" | "history" | "stats" | "profile" | "preferences" | "social" | "admin";
+type Tab = "watchlist" | "favorites" | "playlists" | "history" | "stats" | "profile" | "preferences" | "social" | "admin";
 
-const TABS: Tab[] = ["watchlist", "favorites", "history", "stats", "profile", "preferences", "social", "admin"];
+const TABS: Tab[] = ["watchlist", "favorites", "playlists", "history", "stats", "profile", "preferences", "social", "admin"];
 
 export default function AccountPage(): JSX.Element {
   usePageScope("account", "Account - Streamio", "italic");
 
+  const { t } = useT();
+  // The preferences cache (language, text size…) is filled from the server by
+  // this; without it the page only ever sees what another page last cached.
+  useLoadPreferences();
   const navigate = useNavigate();
   const location = useLocation();
   const { toast, show } = useStatusToast();
@@ -140,7 +148,7 @@ export default function AccountPage(): JSX.Element {
     setDeleting(true);
     try {
       await api("/api/account/me", { method: "DELETE" });
-      show("Account deleted. Redirecting…");
+      show(t("account.deleted"));
       setTimeout(() => {
         window.location.href = pageHref("/");
       }, 1500);
@@ -155,7 +163,7 @@ export default function AccountPage(): JSX.Element {
     if (!prefDraft) return;
     const key = prefDraft.key.trim();
     const rawVal = prefDraft.value.trim();
-    if (!key || rawVal === "") return show("Key and value are required.", "error");
+    if (!key || rawVal === "") return show(t("account.prefs.keyValueRequired"), "error");
     let value: unknown;
     try {
       value = JSON.parse(rawVal);
@@ -164,7 +172,7 @@ export default function AccountPage(): JSX.Element {
     }
     try {
       await savePreference(key, value);
-      show(`Preference "${key}" saved.`);
+      show(t("account.prefs.savedKey", { key }));
       setPrefDraft(null);
       setPrefsReload((t) => t + 1);
     } catch (err) {
@@ -189,18 +197,18 @@ export default function AccountPage(): JSX.Element {
           <div className="avatar" id="avatarEl">
             <Avatar url={user?.avatar_url ?? null} initial={initial ?? "?"} />
           </div>
-          <div className="avatar-edit" title="Change avatar">
+          <div className="avatar-edit" title={t("account.changeAvatar")}>
             ✎
           </div>
         </div>
         <div className="hero-info">
-          <div className="hero-label">Your Account</div>
+          <div className="hero-label">{t("account.hero.label")}</div>
           <h1 className="hero-name" id="heroName">{user ? user.display_name || user.email.split("@")[0] : "Loading…"}</h1>
           <div className="hero-email" id="heroEmail">{user?.email ?? ""}</div>
           <div className="hero-badges">
             {user?.email_verified && (
               <span className="hbadge hbadge-green" id="verifiedBadge" style={{ display: "inline-block" }}>
-                ✓ Verified
+                {t("account.hero.verified")}
               </span>
             )}
             <span className="hbadge hbadge-gray" id="memberSince">{user?.created_at ? memberSince(user.created_at) : ""}</span>
@@ -209,28 +217,30 @@ export default function AccountPage(): JSX.Element {
       </div>
 
       <div className="tab-bar">
-        <TabButton tab="watchlist" current={tab} onClick={openTab} icon={<TabBookmark />} label="Watchlist">
+        <TabButton tab="watchlist" current={tab} onClick={openTab} icon={<TabBookmark />} label={t("account.tab.watchlist")}>
           <span className="tab-count" id="wlCount">{listCount(wlSnap)}</span>
         </TabButton>
-        <TabButton tab="favorites" current={tab} onClick={openTab} icon={<TabHeart />} label="Favorites">
+        <TabButton tab="favorites" current={tab} onClick={openTab} icon={<TabHeart />} label={t("account.tab.favorites")}>
           <span className="tab-count" id="fvCount">{listCount(fvSnap)}</span>
         </TabButton>
-        <TabButton tab="history" current={tab} onClick={openTab} icon={<TabClockHistory />} label="History" />
-        <TabButton tab="stats" current={tab} onClick={openTab} icon={<TabTrophy />} label="Stats">
+        <TabButton tab="playlists" current={tab} onClick={openTab} icon={<TabList />} label={t("account.tab.playlists")} />
+        <TabButton tab="history" current={tab} onClick={openTab} icon={<TabClockHistory />} label={t("account.tab.history")} />
+        <TabButton tab="stats" current={tab} onClick={openTab} icon={<TabTrophy />} label={t("account.tab.stats")}>
           <span className="tab-count" id="badgeCount">{badgeCount}</span>
         </TabButton>
-        <TabButton tab="profile" current={tab} onClick={openTab} icon={<TabPerson />} label="Profile" />
-        <TabButton tab="preferences" current={tab} onClick={openTab} icon={<TabGear />} label="Preferences" />
-        <TabButton tab="social" current={tab} onClick={openTab} icon={<TabPeople />} label="Social">
+        <TabButton tab="profile" current={tab} onClick={openTab} icon={<TabPerson />} label={t("account.tab.profile")} />
+        <TabButton tab="preferences" current={tab} onClick={openTab} icon={<TabGear />} label={t("account.prefs.title")} />
+        <TabButton tab="social" current={tab} onClick={openTab} icon={<TabPeople />} label={t("account.tab.social")}>
           <NotifBadge count={unread} />
         </TabButton>
-        {isAdmin && <TabButton tab="admin" id="adminTabBtn" current={tab} onClick={openTab} icon={<TabHdd />} label="Admin" />}
+        {isAdmin && <TabButton tab="admin" id="adminTabBtn" current={tab} onClick={openTab} icon={<TabHdd />} label={t("account.tab.admin")} />}
       </div>
 
       <div className="page-body">
         <div className="tab-panel active" id={`panel-${tab}`}>
           {tab === "watchlist" && <LibraryGrid list={lists.wl} kind="wl" toast={show} />}
           {tab === "favorites" && <LibraryGrid list={lists.fv} kind="fv" toast={show} />}
+          {tab === "playlists" && <PlaylistsTab toast={show} />}
           {tab === "history" && <HistoryTab list={lists.hist} toast={show} />}
           {tab === "stats" && <StatsTab openToken={statsToken} onBadgeCount={setBadgeCount} />}
           {tab === "profile" && user && (
@@ -240,15 +250,15 @@ export default function AccountPage(): JSX.Element {
             <>
               <div className="section-head">
                 <div>
-                  <div className="section-title">Preferences</div>
-                  <div className="section-sub">Customize your Streamio experience</div>
+                  <div className="section-title">{t("account.prefs.title")}</div>
+                  <div className="section-sub">{t("account.prefs.sub")}</div>
                 </div>
                 <button
                   className="btn btn-secondary btn-sm"
                   id="addPrefBtn"
                   onClick={() => setPrefDraft({ key: "", value: "", editing: false })}
                 >
-                  + Add Custom
+                  {t("account.prefs.addCustom")}
                 </button>
               </div>
               <PreferencesTab
@@ -274,24 +284,24 @@ export default function AccountPage(): JSX.Element {
         {deleteConfirm !== null && (
           <>
             <div className="modal-title" style={{ color: "var(--red)" }}>
-              Delete Account?
+              {t("account.delete.title")}
             </div>
             <div className="modal-desc">
-              This will permanently delete your account, watchlist, and history. Type <strong>DELETE</strong> to confirm.
+              {t("account.delete.desc", { word: "DELETE" })}
             </div>
             <div className="field">
               <input
                 className="field-input"
                 type="text"
                 id="deleteConfirmInput"
-                placeholder="Type DELETE to confirm"
+                placeholder={t("account.delete.placeholder", { word: "DELETE" })}
                 value={deleteConfirm}
                 onChange={(e) => setDeleteConfirm(e.target.value)}
               />
             </div>
             <div className="modal-actions">
               <button className="btn btn-ghost" id="cancelDeleteBtn" onClick={() => setDeleteConfirm(null)}>
-                Cancel
+                {t("common.cancel")}
               </button>
               <button
                 className="btn btn-danger"
@@ -299,7 +309,7 @@ export default function AccountPage(): JSX.Element {
                 disabled={deleteConfirm !== "DELETE" || deleting}
                 onClick={() => void deleteAccount()}
               >
-                {deleting ? "Deleting…" : "Delete Forever"}
+                {deleting ? t("account.delete.deleting") : t("account.delete.forever")}
               </button>
             </div>
           </>
@@ -309,28 +319,28 @@ export default function AccountPage(): JSX.Element {
       <Modal id="prefModal" open={Boolean(prefDraft)} onClose={() => setPrefDraft(null)}>
         {prefDraft && (
           <>
-            <div className="modal-title" id="prefModalTitle">{prefDraft.editing ? "Edit Preference" : "Add Preference"}</div>
-            <div className="modal-desc">Preferences are stored as key-value pairs.</div>
+            <div className="modal-title" id="prefModalTitle">{prefDraft.editing ? t("account.pref.editTitle") : t("account.pref.addTitle")}</div>
+            <div className="modal-desc">{t("account.pref.modalDesc")}</div>
             <div className="form-grid full" style={{ gap: 12 }}>
               <div className="field">
-                <label className="field-label">Key</label>
+                <label className="field-label">{t("account.pref.key")}</label>
                 <input
                   className="field-input"
                   type="text"
                   id="prefKeyInput"
-                  placeholder="e.g. autoplay"
+                  placeholder={t("account.pref.keyPh")}
                   disabled={prefDraft.editing}
                   value={prefDraft.key}
                   onChange={(e) => setPrefDraft({ ...prefDraft, key: e.target.value })}
                 />
               </div>
               <div className="field">
-                <label className="field-label">Value</label>
+                <label className="field-label">{t("account.pref.value")}</label>
                 <input
                   className="field-input"
                   type="text"
                   id="prefValInput"
-                  placeholder='e.g. true or "en"'
+                  placeholder={t("account.pref.valuePh")}
                   value={prefDraft.value}
                   onChange={(e) => setPrefDraft({ ...prefDraft, value: e.target.value })}
                 />
@@ -338,10 +348,10 @@ export default function AccountPage(): JSX.Element {
             </div>
             <div className="modal-actions">
               <button className="btn btn-ghost" id="cancelPrefBtn" onClick={() => setPrefDraft(null)}>
-                Cancel
+                {t("common.cancel")}
               </button>
               <button className="btn btn-primary" id="savePrefBtn" onClick={() => void saveCustomPref()}>
-                Save
+                {t("common.save")}
               </button>
             </div>
           </>
@@ -384,10 +394,11 @@ function TabButton({
  * onerror handler with one of them interpolated into it.
  */
 function Avatar({ url, initial }: { url: string | null; initial: string }): JSX.Element {
+  useT();
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [url]);
   if (!url || broken) return <span id="avatarInitial">{initial}</span>;
-  return <img src={url} alt="avatar" onError={() => setBroken(true)} />;
+  return <img src={url} alt={t("account.avatarAlt")} onError={() => setBroken(true)} />;
 }
 
 function AdminUnverifiedNotice({
@@ -397,6 +408,7 @@ function AdminUnverifiedNotice({
   message: string;
   onResend: () => Promise<boolean>;
 }): JSX.Element {
+  useT();
   const [help, setHelp] = useState("");
   const [sending, setSending] = useState(false);
   return (
@@ -406,10 +418,10 @@ function AdminUnverifiedNotice({
       style={{ border: "1px solid rgba(229,9,20,.45)", marginBottom: 14, padding: 14, borderRadius: 8 }}
     >
       <div style={{ fontWeight: 700, marginBottom: 6, color: "#fff" }}>
-        Admin access is waiting on email verification
+        {t("account.unverified.title")}
       </div>
       <div style={{ fontSize: "0.85rem", color: "var(--muted2)", lineHeight: 1.55 }}>
-        {message || "Verify your email address to enable admin access."}
+        {message || t("account.unverified.default")}
       </div>
       <button
         className="btn btn-secondary btn-sm"
@@ -418,13 +430,13 @@ function AdminUnverifiedNotice({
           setSending(true);
           try {
             await onResend();
-            setHelp("Sent. Check your inbox, then reload this page.");
+            setHelp(t("account.unverified.sent"));
           } catch {
-            setHelp("Could not send it. Try again in a moment.");
+            setHelp(t("account.unverified.failed"));
           }
         }}
       >
-        Send me a new verification link
+        {t("account.unverified.resend")}
       </button>
       <div style={{ fontSize: "0.85rem", color: "var(--muted2)", lineHeight: 1.55, marginTop: 8 }}>{help}</div>
     </div>
@@ -437,14 +449,15 @@ function AdminUnverifiedNotice({
  * vanilla page does.
  */
 function AccountBottomNav(): JSX.Element {
+  useT();
   return (
-    <div className="bottom-nav" aria-label="Mobile navigation" role="navigation">
+    <div className="bottom-nav" aria-label={t("nav.mobile")} role="navigation">
       <a href={pageHref("/")} className="bottom-nav-item">
         <svg viewBox="0 0 24 24">
           <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
           <polyline points="9 22 9 12 15 12 15 22" />
         </svg>
-        Home
+        {t("nav.home")}
       </a>
       <a href={pageHref("/catalog")} className="bottom-nav-item">
         <svg viewBox="0 0 24 24">
@@ -453,21 +466,21 @@ function AccountBottomNav(): JSX.Element {
           <rect x="14" y="14" width="7" height="7" />
           <rect x="3" y="14" width="7" height="7" />
         </svg>
-        Catalog
+        {t("nav.catalog")}
       </a>
       <a href={pageHref("/search")} className="bottom-nav-item">
         <svg viewBox="0 0 24 24">
           <circle cx="11" cy="11" r="8" />
           <line x1="21" y1="21" x2="16.65" y2="16.65" />
         </svg>
-        Search
+        {t("nav.search")}
       </a>
       <a href={pageHref("/providers")} className="bottom-nav-item">
         <svg viewBox="0 0 24 24">
           <polygon points="23 7 16 12 23 17 23 7" />
           <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
         </svg>
-        Providers
+        {t("nav.providers")}
       </a>
       <button type="button" id="bottomNavAccount" className="bottom-nav-item active is-logout" onClick={() => void logout()}>
         <svg className="icon-logout" viewBox="0 0 24 24">
@@ -475,7 +488,7 @@ function AccountBottomNav(): JSX.Element {
           <polyline points="16 17 21 12 16 7" />
           <line x1="21" y1="12" x2="9" y2="12" />
         </svg>
-        <span id="bottomNavAccountLabel">Logout</span>
+        <span id="bottomNavAccountLabel">{t("account.logout")}</span>
       </button>
     </div>
   );

@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { IconAlert, IconSettings } from "../../components/icons/icons";
 import { api } from "../../lib/auth";
+import { t, tOr, useT } from "../../lib/i18n";
 import {
   PREFERENCE_GROUPS,
   cachePreference,
@@ -60,6 +61,7 @@ interface Props {
 }
 
 export function PreferencesTab({ toast, onEdit, reloadToken, notice }: Props): JSX.Element {
+  const { t } = useT();
   const [prefs, setPrefs] = useState<RawPrefs | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -80,7 +82,7 @@ export function PreferencesTab({ toast, onEdit, reloadToken, notice }: Props): J
     try {
       await savePreference(key, value);
       setPrefs((p) => ({ ...(p ?? {}), [key]: value }));
-      toast("Preference saved.");
+      toast(t("account.prefs.saved"));
       return true;
     } catch (err) {
       toast((err as Error).message, "error");
@@ -92,7 +94,7 @@ export function PreferencesTab({ toast, onEdit, reloadToken, notice }: Props): J
     try {
       await api(`/api/account/preferences/${encodeURIComponent(key)}`, { method: "DELETE" });
       cachePreference(key, undefined);
-      toast(`Preference "${key}" removed.`);
+      toast(t("account.prefs.removed", { key }));
       void load();
     } catch (err) {
       toast((err as Error).message, "error");
@@ -108,18 +110,18 @@ export function PreferencesTab({ toast, onEdit, reloadToken, notice }: Props): J
             <div className="empty-icon">
               <IconAlert />
             </div>
-            <h3>Couldn&apos;t Load</h3>
-            <p>Failed to load preferences.</p>
+            <h3>{t("account.prefs.couldntLoad")}</h3>
+            <p>{t("account.prefs.failedLoad")}</p>
           </div>
         ) : prefs === null ? (
           <div className="empty">
             <div className="spinner" style={{ margin: "0 auto 16px" }} />
-            <div style={{ color: "var(--muted2)", fontSize: "0.85rem" }}>Loading preferences…</div>
+            <div style={{ color: "var(--muted2)", fontSize: "0.85rem" }}>{t("account.prefs.loading")}</div>
           </div>
         ) : (
           <>
             <CommonPreferences raw={prefs} toast={toast} />
-            <div className="pref-group-title">Custom</div>
+            <div className="pref-group-title">{t("account.prefs.custom")}</div>
             <CustomPreferences prefs={prefs} onToggle={setCustom} onEdit={onEdit} onDelete={remove} />
           </>
         )}
@@ -128,12 +130,25 @@ export function PreferencesTab({ toast, onEdit, reloadToken, notice }: Props): J
   );
 }
 
+/** Group titles are keyed by a short slug, not by their English text. */
+const GROUP_SLUG: Record<string, string> = {
+  Language: "language",
+  Playback: "playback",
+  Browsing: "browsing",
+  "Privacy & social": "privacy",
+  Accessibility: "accessibility",
+};
+
+/** Option labels are keyed by the option's value; "" (no value) is "empty". */
+const optionKey = (prefKey: string, value: unknown): string => `pref.${prefKey}.opt.${value === "" ? "empty" : String(value)}`;
+
 function CommonPreferences({ raw, toast }: { raw: RawPrefs; toast: Toast }): JSX.Element {
+  useT(); // re-render when the language changes: the definitions below are data, translated on read
   const values = readPreferences(raw);
   return (
     <div className="pref-groups">
       {PREFERENCE_GROUPS.map((group) => (
-        <PrefGroup key={group.title} title={group.title} items={group.items} values={values} toast={toast} />
+        <PrefGroup key={group.title} title={tOr(`pref.group.${GROUP_SLUG[group.title] ?? group.title}`, group.title)} items={group.items} values={values} toast={toast} />
       ))}
     </div>
   );
@@ -164,12 +179,14 @@ function PrefGroup({
 
 function CommonPrefRow({ item, initial, toast }: { item: PreferenceItem; initial: unknown; toast: Toast }): JSX.Element {
   const [value, setValue] = useState<unknown>(initial);
+  const label = tOr(`pref.${item.key}.label`, item.label);
+  const desc = item.desc ? tOr(`pref.${item.key}.desc`, item.desc) : undefined;
 
   async function commit(next: unknown, revert: unknown): Promise<void> {
     setValue(next);
     try {
       await savePreference(item.key, next);
-      toast("Preference saved.");
+      toast(t("account.prefs.saved"));
     } catch (err) {
       toast((err as Error).message, "error");
       setValue(revert);
@@ -179,15 +196,15 @@ function CommonPrefRow({ item, initial, toast }: { item: PreferenceItem; initial
   return (
     <div className="pref-row">
       <div className="pref-info">
-        <div className="pref-key">{item.label}</div>
-        {item.desc && <div className="pref-desc">{item.desc}</div>}
+        <div className="pref-key">{label}</div>
+        {desc && <div className="pref-desc">{desc}</div>}
       </div>
       {item.type === "bool" ? (
         <label className="toggle">
           <input
             type="checkbox"
             checked={Boolean(value)}
-            aria-label={item.label}
+            aria-label={label}
             onChange={(e) => void commit(e.target.checked, value)}
           />
           <span className="toggle-slider" />
@@ -197,7 +214,7 @@ function CommonPrefRow({ item, initial, toast }: { item: PreferenceItem; initial
         // the typed value is looked up from the definition.
         <select
           className="field-input pref-select"
-          aria-label={item.label}
+          aria-label={label}
           value={String(Math.max(0, (item.options ?? []).findIndex((o) => o.value === value)))}
           onChange={(e) => {
             const opt = (item.options ?? [])[Number(e.target.value)];
@@ -205,8 +222,8 @@ function CommonPrefRow({ item, initial, toast }: { item: PreferenceItem; initial
           }}
         >
           {(item.options ?? []).map((opt, i) => (
-            <option key={opt.label} value={String(i)}>
-              {opt.label}
+            <option key={String(opt.value)} value={String(i)}>
+              {tOr(optionKey(item.key, opt.value), opt.label)}
             </option>
           ))}
         </select>
@@ -226,6 +243,7 @@ function CustomPreferences({
   onEdit: (key: string, value: unknown) => void;
   onDelete: (key: string) => Promise<void>;
 }): JSX.Element {
+  const { t } = useT();
   const keys = Object.keys(prefs).filter((key) => !isCommonPreference(key));
   if (!keys.length) {
     return (
@@ -234,8 +252,8 @@ function CustomPreferences({
           <div className="empty-icon">
             <IconSettings />
           </div>
-          <h3>No Custom Preferences</h3>
-          <p>Use “+ Add Custom” above to store your own key/value pairs.</p>
+          <h3>{t("account.prefs.noCustom")}</h3>
+          <p>{t("account.prefs.noCustomHint")}</p>
         </div>
       </div>
     );
@@ -258,10 +276,10 @@ function CustomPreferences({
                 <>
                   <div className="pref-val">{JSON.stringify(val)}</div>
                   <div className="pref-actions">
-                    <button className="btn btn-ghost btn-sm btn-icon" title="Edit" onClick={() => onEdit(key, val)}>
+                    <button className="btn btn-ghost btn-sm btn-icon" title={t("common.edit")} onClick={() => onEdit(key, val)}>
                       ✎
                     </button>
-                    <button className="btn btn-danger btn-sm btn-icon" title="Delete" onClick={() => void onDelete(key)}>
+                    <button className="btn btn-danger btn-sm btn-icon" title={t("common.delete")} onClick={() => void onDelete(key)}>
                       ✕
                     </button>
                   </div>

@@ -35,6 +35,7 @@ import {
   MAX_STREAM_RETRIES,
   defaultQualityLevel,
   isEffectivelyFinished,
+  preferredAudioIndex,
   preferredSubtitleIndex,
   retryDelayMs,
 } from "./logic/playback";
@@ -47,6 +48,7 @@ import { CastController } from "./cast";
 import { Downloader } from "./download";
 import type { ShareContent } from "../../components/social/ShareModal";
 import type { ShowDetails } from "../../lib/types";
+import { t } from "../../lib/i18n";
 
 /** The show as `GET /api/shows/:id` serializes it — the fields this page reads. */
 export interface WatchShow {
@@ -115,7 +117,7 @@ export interface WatchSnapshot {
 
 const INITIAL: WatchSnapshot = {
   showId: "",
-  heading: "Loading...",
+  heading: "",
   show: null,
   error: null,
   placeholder: null,
@@ -129,7 +131,7 @@ const INITIAL: WatchSnapshot = {
   view: { seasonId: "all", query: "", compact: false },
   nowPlaying: null,
   servers: [],
-  serversNotice: { text: "Select an episode to see available servers", error: false },
+  serversNotice: { text: "", error: false },
   activeServer: -1,
 };
 
@@ -199,6 +201,12 @@ export class WatchSession {
         return this.playbackType === "episode" && this.episodeLabel ? `${this.episodeLabel} — ${showTitle}` : showTitle;
       },
       mediaArtwork: () => [this.snap.show?.poster, this.snap.show?.banner].filter((s): s is string => Boolean(s)),
+      streamUrl: () => this.engine.videoUrl || null,
+      // Autoplay-next is reset from the preference whenever an episode is
+      // selected, so this lasts exactly until the next one is chosen.
+      stopAfterEpisode: () => {
+        this.autoplayNextEnabled = false;
+      },
     });
 
     this.upNext = new UpNext({
@@ -223,6 +231,10 @@ export class WatchSession {
       },
       get showImdbId() {
         return session.snap.show?.imdbId || "";
+      },
+      get showTmdbId() {
+        const id = session.snap.show?.details?.externalIds?.tmdb;
+        return id ? String(id) : "";
       },
       get showReleased() {
         return session.snap.show?.released || "";
@@ -484,8 +496,8 @@ export class WatchSession {
     if (this.disposed) return;
 
     if (!showId) {
-      this.set({ heading: "No content selected", error: "Please select a title from the catalog." });
-      this.showPlayerMessage("No content selected");
+      this.set({ heading: t("watch.msg.noContent"), error: t("watch.msg.pickFromCatalog") });
+      this.showPlayerMessage(t("watch.msg.noContent"));
       return;
     }
 
@@ -496,27 +508,25 @@ export class WatchSession {
       if (res.status === 403) {
         // The server names which preference unlocks this one — sources gate
         // different kinds of 18+ content behind different keys.
-        throw new Error(
-          `This title is flagged 18+. Enable "${data.preference || "adult-all"}" on your account to watch it.`,
-        );
+        throw new Error(t("watch.msg.adultGate", { pref: data.preference || "adult-all" }));
       }
-      if (!res.ok || !data.data) throw new Error("Show not found");
+      if (!res.ok || !data.data) throw new Error(t("watch.msg.notFound"));
 
       const show = data.data;
-      this.set({ show, heading: show.title || "Untitled" });
+      this.set({ show, heading: show.title || t("watch.msg.untitled") });
 
       if (show.seasons && show.seasons.length > 0) {
         await this.renderEpisodes();
       } else {
         this.set({ episodesSection: false });
-        this.showPlayerMessage("Select a server below");
+        this.showPlayerMessage(t("watch.msg.pickServer"));
         await this.loadServersForId(showId, "movie");
         if (this.snap.servers.length) await this.playServerAt(0, true);
       }
     } catch (err) {
       if (this.disposed) return;
-      this.set({ error: `Error: ${(err as Error).message}` });
-      this.showPlayerMessage("Error loading content");
+      this.set({ error: t("watch.msg.error", { error: (err as Error).message }) });
+      this.showPlayerMessage(t("watch.msg.errorContent"));
     } finally {
       this.room.releaseJoinGuard();
     }
@@ -551,7 +561,7 @@ export class WatchSession {
     if (!show?.seasons) return;
     this.set({ episodesSection: true });
     const episodes: EpisodeCard[] = [];
-    this.showPlayerMessage("Loading episodes…");
+    this.showPlayerMessage(t("watch.msg.loadingEpisodes"));
 
     try {
       for (const season of show.seasons) {
@@ -571,8 +581,8 @@ export class WatchSession {
       }
 
       if (!episodes.length) {
-        this.set({ episodesNotice: { text: "No episodes available.", error: false } });
-        this.showPlayerMessage("No episodes available");
+        this.set({ episodesNotice: { text: t("watch.msg.noEpisodes"), error: false } });
+        this.showPlayerMessage(t("watch.msg.noEpisodesShort"));
         return;
       }
 
@@ -580,7 +590,7 @@ export class WatchSession {
       await this.loadEpisodeProgressMap();
       if (this.disposed) return;
 
-      this.showPlayerMessage("Select an episode");
+      this.showPlayerMessage(t("watch.msg.pickEpisode"));
       // Long runs open as a dense number grid; an explicit layout preference
       // overrides that.
       this.set({
@@ -612,8 +622,8 @@ export class WatchSession {
       }
     } catch {
       if (this.disposed) return;
-      this.set({ episodesNotice: { text: "Error loading episodes", error: true } });
-      this.showPlayerMessage("Error loading episodes");
+      this.set({ episodesNotice: { text: t("watch.msg.errorEpisodes"), error: true } });
+      this.showPlayerMessage(t("watch.msg.errorEpisodes"));
     }
   }
 
@@ -695,8 +705,6 @@ export class WatchSession {
           episodeId: contentType === "episode" ? episodeId : null,
         }),
       });
-      console.log("[resume] looking for", { showId: this.showId, episodeId, contentType });
-      console.log("[resume] found", entry);
       if (entry && entry.progress_seconds > 10 && !entry.completed) return entry.progress_seconds;
     } catch (e) {
       console.error("[resume] error", e);
@@ -738,7 +746,7 @@ export class WatchSession {
     const showId = this.showId;
     const isEpisode = (override?.contentType || this.playbackType) === "episode";
     const label = override?.episodeLabel || this.episodeLabel;
-    const res = await api("/api/account/history", {
+    await api("/api/account/history", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -751,14 +759,6 @@ export class WatchSession {
         completed,
       }),
     }).catch(() => {});
-    console.log("Progress saved", {
-      showId,
-      episodeId: playbackId,
-      progressSeconds,
-      completed,
-      casting: !!override,
-      response: res,
-    });
 
     // Finishing an episode marks it in the grid without a reload.
     if (isEpisode) {
@@ -788,6 +788,15 @@ export class WatchSession {
 
   // ── Episode navigation ──
 
+  /**
+   * The `max_auto_quality` preference: hls.js's ABR never picks above it, while
+   * a quality chosen by hand from the menu still can. -1 is "no cap" (the
+   * default), so an untouched account behaves exactly as before.
+   */
+  private applyAutoQualityCap(hls: NonNullable<typeof this.engine.hls>): void {
+    hls.autoLevelCapping = defaultQualityLevel(hls.levels, this.prefs.max_auto_quality || "auto") ?? -1;
+  }
+
   /** Autoplay's advance: honours the autoplay-next preference. */
   async playNextEpisode(): Promise<void> {
     if (!this.autoplayNextEnabled) return;
@@ -797,11 +806,11 @@ export class WatchSession {
     const nextIndex = this.episodeIndex + 1;
     const nextEp = episodes[nextIndex];
     if (!nextEp) {
-      this.showPlayerMessage("Hai completato tutti gli episodi disponibili.");
+      this.showPlayerMessage(t("watch.msg.allDone"));
       return;
     }
     this.markCurrentPlaybackDone();
-    this.showPlayerMessage(`Caricamento S${nextEp.seasonNum}E${nextEp.episodeNum}…`);
+    this.showPlayerMessage(t("watch.msg.loadingEp", { label: `S${nextEp.seasonNum}E${nextEp.episodeNum}` }));
     await this.selectEpisodeByData(nextEp, nextIndex);
   }
 
@@ -817,7 +826,7 @@ export class WatchSession {
     const ep = episodes[index];
     const icon = delta > 0 ? "skipForward" : "skipBack";
     if (!ep) {
-      this.controls.showOsd(icon, delta > 0 ? "Last episode" : "First episode");
+      this.controls.showOsd(icon, delta > 0 ? t("watch.msg.lastEpisode") : t("watch.msg.firstEpisode"));
       return;
     }
     if (delta > 0) this.markCurrentPlaybackDone();
@@ -860,7 +869,7 @@ export class WatchSession {
       clip_start_seconds: seedStart,
       clip_end_seconds: seedEnd,
       summary: title
-        ? `Sharing "${title}"${isEpisode && this.episodeLabel ? ` — ${this.episodeLabel}` : ""}`
+        ? `${t("watch.msg.sharing", { title })}${isEpisode && this.episodeLabel ? ` — ${this.episodeLabel}` : ""}`
         : undefined,
     });
   }
@@ -895,7 +904,7 @@ export class WatchSession {
       nowPlaying: this.snap.episodes[idx !== -1 ? idx : this.snap.episodeIndex] ?? null,
     });
 
-    this.showPlayerMessage(`Loading ${label}…`);
+    this.showPlayerMessage(t("watch.msg.loadingEp", { label }));
     btn?.blur();
     await this.loadServersForId(ep.id, "episode");
     if (this.snap.servers.length) await this.playServerAt(0, true);
@@ -936,16 +945,16 @@ export class WatchSession {
       if (!res.ok || !data.data) throw new Error("No servers");
       const servers = Array.isArray(data.data) ? data.data : [];
       if (!servers.length) {
-        this.set({ servers, activeServer: -1, serversNotice: { text: "No servers available.", error: false } });
-        this.showPlayerMessage("No servers available");
+        this.set({ servers, activeServer: -1, serversNotice: { text: t("watch.msg.noServers"), error: false } });
+        this.showPlayerMessage(t("watch.msg.noServersShort"));
         return;
       }
-      this.showPlayerMessage("Select a server to play");
+      this.showPlayerMessage(t("watch.msg.pickServerPlay"));
       this.set({ servers, activeServer: -1, serversNotice: null });
     } catch (err) {
       if (this.disposed) return;
-      this.set({ servers: [], activeServer: -1, serversNotice: { text: `Error: ${(err as Error).message}`, error: true } });
-      this.showPlayerMessage("Error loading servers");
+      this.set({ servers: [], activeServer: -1, serversNotice: { text: t("watch.msg.error", { error: (err as Error).message }), error: true } });
+      this.showPlayerMessage(t("watch.msg.errorServers"));
     }
   }
 
@@ -965,7 +974,7 @@ export class WatchSession {
     this.serverIndex = index;
     this.serverName = server.name || server.server || "";
     this.set({ activeServer: highlight ? index : -1 });
-    this.showPlayerMessage(`Resolving stream from ${server.name || server.server || "server"}…`);
+    this.showPlayerMessage(t("watch.msg.resolving", { server: server.name || server.server || t("watch.msg.server") }));
     try {
       const freshParam = fresh ? "&fresh=1" : "";
       const res = await fetchPublic(
@@ -981,7 +990,7 @@ export class WatchSession {
       this.room.broadcastContentChange();
     } catch (err) {
       if (this.disposed) return;
-      this.showPlayerMessage(`Error: ${(err as Error).message}`);
+      this.showPlayerMessage(t("watch.msg.error", { error: (err as Error).message }));
     }
   }
 
@@ -997,12 +1006,12 @@ export class WatchSession {
    */
   private retryCurrentStream(): void {
     if (this.streamRetryCount >= MAX_STREAM_RETRIES) {
-      this.showPlayerMessage("Stream unavailable after several attempts");
+      this.showPlayerMessage(t("watch.msg.unavailable"));
       return;
     }
     this.streamRetryCount++;
     const delay = retryDelayMs(this.streamRetryCount);
-    this.showPlayerMessage(`Stream failed, retrying (${this.streamRetryCount}/${MAX_STREAM_RETRIES})…`);
+    this.showPlayerMessage(t("watch.msg.retrying", { n: this.streamRetryCount, max: MAX_STREAM_RETRIES }));
     this.later(() => void this.playServerAt(this.serverIndex, false, true), delay);
   }
 
@@ -1019,10 +1028,11 @@ export class WatchSession {
     const engine = this.engine;
     const url = engine.playableUrl(stream);
     if (!url) {
-      this.showPlayerMessage("Stream not available");
+      this.showPlayerMessage(t("watch.msg.notAvailable"));
       return;
     }
     engine.videoUrl = url;
+    this.controls.setThumbnailSource(url);
     this.showPlayer();
     const player = this.player;
 
@@ -1048,6 +1058,7 @@ export class WatchSession {
 
     const controls = this.controls;
     let hlsSubtitlePrefApplied = false;
+    let hlsAudioPrefApplied = false;
     let kind: string = "";
     kind = engine.load(url, stream, {
       onMetadata: async () => {
@@ -1063,6 +1074,7 @@ export class WatchSession {
         if (hls) {
           const level = defaultQualityLevel(hls.levels, this.prefs.default_quality);
           if (level !== null) hls.currentLevel = level;
+          this.applyAutoQualityCap(hls);
         }
         controls.updateQualityMenu();
         controls.updateSubtitleMenu();
@@ -1071,8 +1083,25 @@ export class WatchSession {
         if (!this.disposed) player.play().catch(() => {});
       },
       onFatal: () => this.retryCurrentStream(),
-      onLevelsUpdated: () => controls.updateQualityMenu(),
+      onLevelsUpdated: () => {
+        if (engine.hls) this.applyAutoQualityCap(engine.hls);
+        controls.updateQualityMenu();
+      },
       onLevelSwitched: () => controls.updateQualityStyle(),
+      onAudioTracksUpdated: () => {
+        const hls = engine.hls;
+        // Once per stream, like subtitles: after that the choice is the viewer's.
+        if (hls && !hlsAudioPrefApplied && hls.audioTracks.length) {
+          hlsAudioPrefApplied = true;
+          const idx = preferredAudioIndex(
+            hls.audioTracks.map((t) => t.lang),
+            this.prefs.preferred_audio_lang,
+          );
+          if (idx >= 0 && idx !== hls.audioTrack) hls.audioTrack = idx;
+        }
+        controls.updateAudioMenu();
+      },
+      onAudioTrackSwitched: () => controls.updateAudioMenu(),
       onSubtitleTracksUpdated: () => {
         const hls = engine.hls;
         // Once per stream: after that the choice is the viewer's, from the menu.
@@ -1089,6 +1118,6 @@ export class WatchSession {
         controls.updateSubtitleMenu();
       },
     });
-    if (kind === "unsupported") this.showPlayerMessage("Browser does not support HLS");
+    if (kind === "unsupported") this.showPlayerMessage(t("watch.msg.noHls"));
   }
 }

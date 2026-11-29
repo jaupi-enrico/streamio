@@ -25,6 +25,7 @@ export interface ShortcutActions {
   toggleFullscreen(): void;
   toggleTheater(): void;
   togglePip(): void;
+  toggleStats(): void;
   toggleShortcuts(): void;
   escape(): void;
 }
@@ -96,6 +97,7 @@ export function buildShortcuts(a: ShortcutActions, seekStep: () => number): Shor
     { group: "Display", keys: ["F"], combo: ["KeyF"], label: "Fullscreen", run: () => a.toggleFullscreen() },
     { group: "Display", keys: ["T"], combo: ["KeyT"], label: "Theater mode", run: () => a.toggleTheater() },
     { group: "Display", keys: ["I"], combo: ["KeyI"], label: "Picture in picture", run: () => a.togglePip() },
+    { group: "Display", keys: ["D"], combo: ["KeyD"], label: "Playback stats", run: () => a.toggleStats() },
     {
       group: "Display",
       keys: ["?"],

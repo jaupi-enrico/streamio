@@ -233,3 +233,10 @@
       nav { padding: 0 20px; }
       .auth-card { padding: 28px 24px 24px; }
     }
+/* ── SIGN-UP POLICY ── */
+.auth-note {
+    margin: 0 0 16px; padding: 12px 14px; border-radius: 8px; font-size: 0.85rem; line-height: 1.5;
+    color: var(--muted, #b3b3b3); background: var(--surface2, #2a2a2a); border: 1px solid var(--border, #333);
+}
+#registerForm.signup-closed .field,
+#registerForm.signup-closed .btn-submit { display: none; }

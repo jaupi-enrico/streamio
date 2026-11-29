@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import express from "express";
+import { appBaseUrl } from "../version.js";
 /**
  * The React frontend's built index.html (`frontend/`, built by
  * `npm run build:frontend` into dist/frontend), rendered for one mount.
@@ -69,7 +70,7 @@ export interface AppIndexOptions {
  * above), publishes the config and inserts the <base>. Kept dependency-free
  * and tiny; the values are spliced in as JSON.
  */
-function bootScript(config: { mount: string }, requestPath: string): string {
+function bootScript(config: { mount: string; entryUrl: string | null }, requestPath: string): string {
   return `<script>(function(){
 var c=${scriptJson(config)},s=${scriptJson(requestPath)},p=location.pathname,x="";
 if(p.length>=s.length&&p.slice(p.length-s.length)===s)x=p.slice(0,p.length-s.length).replace(/\\/+$/,"");
@@ -84,8 +85,75 @@ export function renderAppIndex({ mount, requestPath, headExtra = "" }: AppIndexO
   if (template === null) return null;
 
   return template
-    .replace("<!--streamio:config-->", bootScript({ mount }, requestPath))
+    .replace("<!--streamio:config-->", bootScript({ mount, entryUrl: tunnelReturnUrl() }, requestPath))
     .replace("<!--streamio:og-->", headExtra);
+}
+
+/**
+ * Where a browser stuck on a dead tunnel hostname should be sent back to, or
+ * null when this install's hostname doesn't move.
+ *
+ * Behind a front end that hands the install a fresh hostname on every
+ * restart (a quick tunnel), an old tab, bookmark or history entry points at a
+ * hostname that no longer exists. A cookie can't help there — nothing of ours
+ * loads on a dead origin to read it — but a service worker registered on that
+ * origin still runs, so `/tunnel-sw.js` sends such navigations back through
+ * the stable entry point, which redirects on to the live hostname.
+ *
+ * Gated on `REDIRECT_URL`, the existing "hostname moves" signal (see
+ * `services/mail/link-base.ts`); the target is `APP_URL`, the stable address.
+ * It always comes from config, never from anything the browser saw (a query
+ * parameter, the referrer): those are forgeable, and a forged one would
+ * become that browser's redirect target for good.
+ */
+export function tunnelReturnUrl(): string | null {
+  if (!(process.env.REDIRECT_URL ?? "").trim()) return null;
+  const base = appBaseUrl();
+  try {
+    const url = new URL(base);
+    return url.protocol === "https:" || url.protocol === "http:" ? base : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The tunnel-return service worker. Navigations only: API calls, media
+ * segments and assets never pass through it, so playback pays nothing for it.
+ * A navigation that can't reach the network (the hostname is gone) or that
+ * Cloudflare answers with its own tunnel/origin error (520–527, 530 — codes
+ * this app never sends) is redirected to the same path under `entryUrl`. That
+ * is another origin, outside this worker's scope, so it can't loop.
+ *
+ * Served `no-cache`: while the tunnel is alive the browser re-checks it on
+ * every visit; once the tunnel is dead the check fails and the installed copy
+ * stays, which is exactly when it's needed.
+ */
+export function renderTunnelWorker(entryUrl: string): string {
+  return `// Streamio tunnel-return worker (routes/frontend-app.ts).
+const ENTRY = ${scriptJson(entryUrl)};
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+function back(request) {
+  const url = new URL(request.url);
+  let scope = new URL(self.registration.scope).pathname.replace(/\\/+$/, "");
+  let path = url.pathname;
+  if (scope && path.startsWith(scope)) path = path.slice(scope.length) || "/";
+  return Response.redirect(ENTRY + path + url.search, 302);
+}
+function tunnelDead(res) {
+  return res.status === 530 || (res.status >= 520 && res.status <= 527);
+}
+self.addEventListener("fetch", (e) => {
+  if (e.request.mode !== "navigate" || e.request.method !== "GET") return;
+  e.respondWith(
+    fetch(e.request).then(
+      (res) => (tunnelDead(res) ? back(e.request) : res),
+      () => back(e.request),
+    ),
+  );
+});
+`;
 }
 
 /**
