@@ -3,6 +3,7 @@
  * isEffectivelyFinished / findActiveSkipSegment / preferredSubtitleIndex /
  * applyDefaultQuality in public/scripts/watch.js.
  */
+import { t } from "../../../lib/i18n";
 
 export const MAX_STREAM_RETRIES = 5;
 export const NEXT_EP_THRESHOLD = 20; // seconds before end
@@ -107,6 +108,19 @@ export function preferredSubtitleIndex(
 }
 
 /**
+ * Which audio rendition to start on: the first one in the preferred language,
+ * or -1 to leave hls.js on the stream's own default. An unset preference never
+ * overrides what the file says is its default track.
+ */
+export function preferredAudioIndex(
+  langs: readonly (string | null | undefined)[],
+  want: string,
+): number {
+  if (!want) return -1;
+  return langs.findIndex((l) => String(l || "").toLowerCase().startsWith(want));
+}
+
+/**
  * The level to pin for the `default_quality` preference, or null to leave
  * hls.js's ABR alone ("auto", or a single rendition). A height picks the
  * tallest level not above it, else the shortest level there is.
@@ -144,9 +158,9 @@ export function qualityRows(levels: readonly { height?: number; bitrate?: number
   const heightCount = new Map<number | undefined, number>();
   for (const { level } of sorted) heightCount.set(level.height, (heightCount.get(level.height) || 0) + 1);
   return [
-    { level: -1, label: "Auto" },
+    { level: -1, label: t("watch.quality.auto") },
     ...sorted.map(({ level, idx }) => {
-      let label = level.height ? `${level.height}p` : `Level ${idx}`;
+      let label = level.height ? `${level.height}p` : t("watch.quality.level", { n: idx });
       if (level.height && (heightCount.get(level.height) || 0) > 1 && level.bitrate)
         label += ` (${Math.round(level.bitrate / 1000)} kbps)`;
       return { level: idx, label };

@@ -17,6 +17,7 @@ import { TopNav } from "../../components/layout/TopNav";
 import { usePageScope } from "../../hooks/usePageScope";
 import { ensureSessionQuietly, fetchPublic } from "../../lib/auth";
 import { getPreferences, loadPreferences, type Preferences } from "../../lib/preferences";
+import { t, useT } from "../../lib/i18n";
 import { groupFamilies, type CatalogEntry, type ProviderFamilyView } from "../../lib/provider-names";
 import { getSelectedProvider, setSelectedProvider } from "../../lib/provider-selection";
 import { isSeries, showMeta } from "../../lib/show-meta";
@@ -71,8 +72,9 @@ function StateBox({ icon, title, detail = "", spinning = false }: {
 }
 
 function Card({ item, provider }: { item: ListItem; provider: string }): JSX.Element {
+  useT();
   const poster = item.poster || "";
-  const title = item.title || "Unknown";
+  const title = item.title || t("common.unknown");
   const meta = showMeta(item);
   const overlayMeta = showMeta(item, 2);
   const to = `/details?id=${encodeURIComponent(item.id)}${provider ? `&provider=${encodeURIComponent(provider)}` : ""}`;
@@ -86,7 +88,7 @@ function Card({ item, provider }: { item: ListItem; provider: string }): JSX.Ele
             {Number(item.rating).toFixed(1)}
           </div>
         ) : null}
-        <div className="card-kind">{isSeries(item) ? "Series" : "Movie"}</div>
+        <div className="card-kind">{isSeries(item) ? t("meta.kind.series") : t("meta.kind.film")}</div>
         <div className="card-overlay" />
         <div className="card-info">
           <div className="card-play">▶</div>
@@ -103,7 +105,8 @@ function Card({ item, provider }: { item: ListItem; provider: string }): JSX.Ele
 }
 
 export default function SearchPage(): JSX.Element {
-  usePageScope("search", "Streamio - Search");
+  const { t } = useT();
+  usePageScope("search", t("search.tabTitle"));
   const navigate = useNavigate();
   const [, render] = useReducer((n: number) => n + 1, 0);
 
@@ -213,13 +216,13 @@ export default function SearchPage(): JSX.Element {
     if (s.mode === "search") {
       const res = await fetchPublic(buildUrl("/api/search", { query: s.query, page }));
       const json = (await res.json()) as { data?: ListItem[]; error?: string };
-      if (!res.ok) throw new Error(json.error || "Search failed");
+      if (!res.ok) throw new Error(json.error || t("search.failed"));
       return Array.isArray(json.data) ? json.data : [];
     }
 
     const res = await fetchPublic(buildUrl(`/api/genres/${encodeURIComponent(String(s.genre?.id))}`, { page }));
     const json = (await res.json()) as { data?: { name?: string; shows?: ListItem[] }; error?: string };
-    if (!res.ok) throw new Error(json.error || "Could not load genre");
+    if (!res.ok) throw new Error(json.error || t("search.genreFailed"));
 
     // The genre's own name is only known server-side, so adopt it once loaded.
     if (json.data?.name && s.genre) s.genre = { ...s.genre, name: json.data.name };
@@ -437,33 +440,38 @@ export default function SearchPage(): JSX.Element {
   const shown = visibleItems();
 
   if (s.error) {
-    results = <StateBox icon={<IconAlert />} title="Error" detail={s.error} />;
+    results = <StateBox icon={<IconAlert />} title={t("search.error")} detail={s.error} />;
   } else if (s.mode === "idle") {
     // Before boot the vanilla page is simply empty.
     results = s.booted ? (
       <StateBox
         icon={<IconFilm />}
-        title="Start browsing"
-        detail={genres.current.length ? "Search for a title, or pick a genre above" : "Type a title above and press Search"}
+        title={t("search.start")}
+        detail={genres.current.length ? t("search.startHintGenres") : t("search.startHint")}
       />
     ) : null;
   } else if (s.loading && !s.items.length) {
-    results = <StateBox icon="⏳" title="Loading…" spinning />;
+    results = <StateBox icon="⏳" title={t("common.loading")} spinning />;
   } else if (!s.items.length) {
     results = (
       <StateBox
         icon={<IconSearch />}
-        title="No results"
-        detail={s.mode === "genre" ? `Nothing in ${s.genre?.name || "this genre"}` : `Nothing matched "${s.query}"`}
+        title={t("search.noResults")}
+        detail={
+          s.mode === "genre"
+            ? t("search.nothingInGenre", { genre: s.genre?.name || t("search.thisGenre") })
+            : t("search.nothingMatched", { query: s.query })
+        }
       />
     );
   } else {
     filterBar = true;
     loadMore = !s.exhausted;
-    heading = s.mode === "genre" ? s.genre?.name || "Genre" : `Results for "${s.query}"`;
-    count = `${shown.length} title${shown.length !== 1 ? "s" : ""}${
-      shown.length !== s.items.length ? ` of ${s.items.length}` : ""
-    }`;
+    heading = s.mode === "genre" ? s.genre?.name || t("search.genre") : t("search.resultsFor", { query: s.query });
+    count =
+      shown.length !== s.items.length
+        ? `${t("search.count", { count: shown.length })} · ${t("search.countOf", { shown: shown.length, total: s.items.length })}`
+        : t("search.count", { count: shown.length });
     results = shown.length ? (
       <div className="results-grid">
         {shown.map((item) => (
@@ -471,7 +479,7 @@ export default function SearchPage(): JSX.Element {
         ))}
       </div>
     ) : (
-      <StateBox icon={<IconInbox />} title="Nothing to show" detail="No loaded titles match this filter" />
+      <StateBox icon={<IconInbox />} title={t("search.nothingToShow")} detail={t("search.noFilterMatch")} />
     );
   }
 
@@ -484,8 +492,8 @@ export default function SearchPage(): JSX.Element {
 
       <div className="page-wrap">
         <div className="search-hero">
-          <h1>Search</h1>
-          <p>Find any movie or show by title, or browse by genre</p>
+          <h1>{t("search.title")}</h1>
+          <p>{t("search.sub")}</p>
           <div className="search-box">
             <div className="search-icon">
               <IconSearch />
@@ -495,7 +503,7 @@ export default function SearchPage(): JSX.Element {
               type="search"
               className="search-input"
               id="searchInput"
-              placeholder="Search titles…"
+              placeholder={t("search.placeholder")}
               autoComplete="off"
               onInput={onInput}
               onKeyDown={(e) => {
@@ -513,14 +521,14 @@ export default function SearchPage(): JSX.Element {
                 runSearch();
               }}
             >
-              Search
+              {t("search.submit")}
             </button>
           </div>
         </div>
 
         <div className="facets">
           <section className="facet">
-            <h2 className="facet-label">Provider</h2>
+            <h2 className="facet-label">{t("search.provider")}</h2>
             <div className="chip-row" id="providerChips">
               {families.current.map((family) => {
                 const active = family.languages.some((l) => l.slug === s.provider);
@@ -565,7 +573,7 @@ export default function SearchPage(): JSX.Element {
           </section>
 
           <section className="facet" id="genreSection" style={genres.current.length ? undefined : { display: "none" }}>
-            <h2 className="facet-label">Genre</h2>
+            <h2 className="facet-label">{t("search.genreFacet")}</h2>
             <div className="chip-row" id="genreChips">
               {genres.current.map((g) => (
                 <button
@@ -583,7 +591,7 @@ export default function SearchPage(): JSX.Element {
           </section>
 
           <section className="facet" id="recentSection" style={recent.length ? undefined : { display: "none" }}>
-            <h2 className="facet-label">Recent searches</h2>
+            <h2 className="facet-label">{t("search.recent")}</h2>
             <div className="chip-row" id="recentChips">
               {recent.map((q) => (
                 <button
@@ -612,12 +620,12 @@ export default function SearchPage(): JSX.Element {
             </span>
           </div>
           <div className="filter-controls">
-            <div className="segmented" role="group" aria-label="Filter by type">
+            <div className="segmented" role="group" aria-label={t("search.filterType")}>
               {(
                 [
-                  ["all", "All"],
-                  ["movie", "Movies"],
-                  ["tv", "Series"],
+                  ["all", t("search.type.all")],
+                  ["movie", t("search.type.movie")],
+                  ["tv", t("search.type.tv")],
                 ] as const
               ).map(([type, label]) => (
                 <button
@@ -634,7 +642,7 @@ export default function SearchPage(): JSX.Element {
               ))}
             </div>
             <label className="sort-field">
-              <span>Sort</span>
+              <span>{t("search.sort")}</span>
               <select
                 id="sortSelect"
                 value={s.sort}
@@ -643,10 +651,10 @@ export default function SearchPage(): JSX.Element {
                   render();
                 }}
               >
-                <option value="relevance">Relevance</option>
-                <option value="title">Title A–Z</option>
-                <option value="rating">Rating</option>
-                <option value="year">Year</option>
+                <option value="relevance">{t("search.sort.relevance")}</option>
+                <option value="title">{t("search.sort.title")}</option>
+                <option value="rating">{t("search.sort.rating")}</option>
+                <option value="year">{t("search.sort.year")}</option>
               </select>
             </label>
           </div>
@@ -666,7 +674,7 @@ export default function SearchPage(): JSX.Element {
               void load({ append: true });
             }}
           >
-            {s.loading ? "Loading…" : "Load more"}
+            {s.loading ? t("common.loading") : t("search.loadMore")}
           </button>
         </div>
       </div>

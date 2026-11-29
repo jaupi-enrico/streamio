@@ -21,6 +21,8 @@ export interface EngineHooks {
   onLevelsUpdated(): void;
   onLevelSwitched(): void;
   onSubtitleTracksUpdated(): void;
+  onAudioTracksUpdated(): void;
+  onAudioTrackSwitched(): void;
 }
 
 export type LoadResult = "none" | "progressive" | "hls" | "native" | "unsupported";
@@ -72,6 +74,7 @@ export class PlayerEngine {
   /** The URL last handed to the element or hls.js — what Download reads. */
   videoUrl = "";
   private blobUrl = "";
+  private triedMediaRecovery = false;
 
   constructor(video: HTMLVideoElement) {
     this.video = video;
@@ -79,6 +82,7 @@ export class PlayerEngine {
 
   /** Stops and empties the element, and drops the hls.js instance. */
   cleanup(): void {
+    this.triedMediaRecovery = false;
     this.clearSubtitleTracks();
     if (this.hls) {
       this.hls.destroy();
@@ -147,9 +151,23 @@ export class PlayerEngine {
       hls.on(Hls.Events.LEVEL_SWITCHED, () => hooks.onLevelSwitched());
       hls.on(Hls.Events.LEVELS_UPDATED, () => hooks.onLevelsUpdated());
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => hooks.onSubtitleTracksUpdated());
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => hooks.onAudioTracksUpdated());
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => hooks.onAudioTrackSwitched());
       hls.on(Hls.Events.ERROR, (_e, d) => {
-        console.error("HLS error", d);
-        if (d.fatal) hooks.onFatal();
+        const info = `${d.type}/${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ""}`;
+        // Non-fatal errors (a retried fragment, a buffer stall) are hls.js
+        // recovering on its own; only a fatal one is a failure.
+        if (!d.fatal) {
+          console.warn("HLS recoverable error:", info);
+          return;
+        }
+        console.error("HLS fatal error:", info, d);
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !this.triedMediaRecovery) {
+          this.triedMediaRecovery = true;
+          hls.recoverMediaError();
+          return;
+        }
+        hooks.onFatal();
       });
       return "hls";
     }

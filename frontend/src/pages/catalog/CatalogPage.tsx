@@ -13,6 +13,7 @@ import { useQuietSession } from "../../hooks/useQuietSession";
 import { usePublicQuery } from "../../lib/api";
 import { withProvider } from "../../lib/provider-selection";
 import { isSeries, showMeta } from "../../lib/show-meta";
+import { useT } from "../../lib/i18n";
 import type { HomeCategory, ListItem } from "../../lib/types";
 import "./catalog.css";
 
@@ -39,7 +40,7 @@ function FeatImage({ banner, poster }: { banner: string; poster: string }): JSX.
   const [src, setSrc] = useState(banner || poster);
   if (!src) return <div className="feat-card-thumb-bg" />;
   return (
-    <img
+    <img referrerPolicy="no-referrer"
       className="feat-card-img"
       src={src}
       alt=""
@@ -49,17 +50,18 @@ function FeatImage({ banner, poster }: { banner: string; poster: string }): JSX.
 }
 
 function FeatCard({ item }: { item: ListItem }): JSX.Element {
+  const { t } = useT();
   const meta = showMeta(item, 4);
   return (
     <AppLink to={detailsPath(item)} className="feat-card">
       <div className="feat-card-thumb">
         <FeatImage banner={item.banner || ""} poster={item.poster || ""} />
         {item.rating ? <div className="feat-card-rating">★ {item.rating}</div> : null}
-        <div className="feat-badge">{isSeries(item) ? "Series" : "Movie"}</div>
+        <div className="feat-badge">{isSeries(item) ? t("meta.kind.series") : t("meta.kind.film")}</div>
         <div className="feat-card-overlay" />
       </div>
       <div className="feat-card-body">
-        <div className="feat-card-title">{item.title || "Unknown"}</div>
+        <div className="feat-card-title">{item.title || t("common.unknown")}</div>
         {meta && <div className="feat-card-meta">{meta}</div>}
       </div>
     </AppLink>
@@ -67,6 +69,7 @@ function FeatCard({ item }: { item: ListItem }): JSX.Element {
 }
 
 function Card({ item }: { item: ListItem }): JSX.Element {
+  const { t } = useT();
   const poster = item.poster || "";
   // The overlay sits over the poster and has less room than the body line.
   const meta = showMeta(item);
@@ -82,17 +85,17 @@ function Card({ item }: { item: ListItem }): JSX.Element {
             {String(item.rating)}
           </div>
         ) : null}
-        <div className="card-kind">{isSeries(item) ? "Series" : "Movie"}</div>
+        <div className="card-kind">{isSeries(item) ? t("meta.kind.series") : t("meta.kind.film")}</div>
         <div className="card-overlay" />
         <div className="card-info">
           <div className="card-play">▶</div>
-          <div className="card-title">{item.title || "Unknown"}</div>
+          <div className="card-title">{item.title || t("common.unknown")}</div>
           {overlayMeta && <div className="card-meta">{overlayMeta}</div>}
           {genre && <div className="card-genre">{genre}</div>}
         </div>
       </div>
       <div className="card-body">
-        <div className="card-body-title">{item.title || "Unknown"}</div>
+        <div className="card-body-title">{item.title || t("common.unknown")}</div>
         {meta && <div className="card-body-meta">{meta}</div>}
       </div>
     </AppLink>
@@ -125,7 +128,8 @@ function LoadingSkeleton(): JSX.Element {
 }
 
 export default function CatalogPage(): JSX.Element {
-  usePageScope("catalog", "Streamio - Catalog");
+  const { t } = useT();
+  usePageScope("catalog", t("catalog.tabTitle"));
   useLoadPreferences();
 
   // What the catalogue contains depends on who is asking (18+ preference).
@@ -139,18 +143,18 @@ export default function CatalogPage(): JSX.Element {
 
   let content: JSX.Element | JSX.Element[];
   if (query.isError) {
-    content = <div className="empty">Error loading catalog: {query.error.message}</div>;
+    content = <div className="empty">{t("catalog.error", { error: query.error.message })}</div>;
   } else if (!query.data) {
     content = <LoadingSkeleton />;
   } else if (!categories.length) {
-    content = <div className="empty">No categories available for this provider.</div>;
+    content = <div className="empty">{t("catalog.noCategories")}</div>;
   } else {
     const grids = regular
       .filter((c) => c.list?.length)
       .map((category, i) => (
         <div className="category" key={`${category.name}-${i}`}>
           <div className="category-header">
-            <h2 className="category-title">{category.name || "Unnamed"}</h2>
+            <h2 className="category-title">{category.name || t("catalog.unnamed")}</h2>
             <span className="category-count">{category.list?.length}</span>
           </div>
           <div className="grid">
@@ -158,7 +162,7 @@ export default function CatalogPage(): JSX.Element {
           </div>
         </div>
       ));
-    content = grids.length ? grids : <div className="empty">No items found.</div>;
+    content = grids.length ? grids : <div className="empty">{t("catalog.noItems")}</div>;
   }
 
   const scrollCarousel = (dir: number) => carousel.current?.scrollBy({ left: dir * 300, behavior: "smooth" });
@@ -169,13 +173,13 @@ export default function CatalogPage(): JSX.Element {
 
       <div className="page-wrap">
         <div className="page-hero">
-          <h1>Catalog</h1>
-          <p>Browse content from your active streaming provider</p>
+          <h1>{t("catalog.title")}</h1>
+          <p>{t("catalog.sub")}</p>
         </div>
 
         {featured?.list?.length ? (
           <div className="featured-section" id="featuredSection" style={{ display: "block" }}>
-            <div className="featured-label">In evidenza</div>
+            <div className="featured-label">{t("catalog.featured")}</div>
             <div className="featured-header">
               <h2 id="featuredTitle">{featured.name}</h2>
             </div>

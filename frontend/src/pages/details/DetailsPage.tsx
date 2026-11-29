@@ -23,11 +23,13 @@ import { useShareModal } from "../../components/social/ShareModal";
 import { useLoadPreferences } from "../../hooks/usePreferences";
 import { usePageScope } from "../../hooks/usePageScope";
 import { useQuietSession } from "../../hooks/useQuietSession";
+import { AddToPlaylist } from "../../components/social/AddToPlaylist";
 import { api, fetchPublic, getAccessToken } from "../../lib/auth";
 import { pageHref } from "../../lib/pages";
 import { getName as providerLabel } from "../../lib/provider-names";
 import { getSelectedProvider, setSelectedProvider, withProvider } from "../../lib/provider-selection";
-import { STAT_LABELS, ageLabel, formatDate, formatNumber, showFacts } from "../../lib/show-meta";
+import { ageLabel, formatDate, formatNumber, showFacts, statLabels } from "../../lib/show-meta";
+import { t, useT } from "../../lib/i18n";
 import type { ListItem, ShowDetails } from "../../lib/types";
 import "./details.css";
 
@@ -107,7 +109,7 @@ function Backdrop({ s }: { s: Show }): JSX.Element | null {
   const [src, setSrc] = useState(banner || poster);
   if (!src) return null;
   return (
-    <img
+    <img referrerPolicy="no-referrer"
       id="backdropImg"
       src={src}
       alt=""
@@ -134,7 +136,7 @@ function MetaTable({ s }: { s: Show }): JSX.Element {
   const links = ((d as { externalLinks?: { label?: string; url?: string }[] }).externalLinks || []).filter(
     (l) => l && l.url && /^https?:\/\//.test(l.url),
   );
-  const statChips = Object.entries(STAT_LABELS).flatMap(([key, label]) => {
+  const statChips = Object.entries(statLabels()).flatMap(([key, label]) => {
     const value = formatNumber(stats?.[key]);
     return value ? [{ key, value, label }] : [];
   });
@@ -146,13 +148,13 @@ function MetaTable({ s }: { s: Show }): JSX.Element {
   const genres = (s.genres || []).filter((g) => g && g.name);
 
   const rows: JSX.Element[] = [];
-  if (s.title) rows.push(<MetaRow key="title" label="Titolo">{s.title}</MetaRow>);
-  if (s.rating) rows.push(<MetaRow key="rating" label="Voto">★ {String(s.rating)}</MetaRow>);
+  if (s.title) rows.push(<MetaRow key="title" label={t("details.title")}>{s.title}</MetaRow>);
+  if (s.rating) rows.push(<MetaRow key="rating" label={t("details.rating")}>★ {String(s.rating)}</MetaRow>);
   for (const f of showFacts(s)) rows.push(<MetaRow key={`f-${f.label}`} label={f.label}>{f.value}</MetaRow>);
-  if (s.providerName) rows.push(<MetaRow key="provider" label="Provider">{providerLabel(s.providerName)}</MetaRow>);
+  if (s.providerName) rows.push(<MetaRow key="provider" label={t("details.provider")}>{providerLabel(s.providerName)}</MetaRow>);
   if (genres.length) {
     rows.push(
-      <MetaRow key="genres" label="Generi">
+      <MetaRow key="genres" label={t("details.genres")}>
         {genres.map((g, i) => {
           const target = g.id ? `genre=${encodeURIComponent(String(g.id))}` : `genreName=${encodeURIComponent(g.name ?? "")}`;
           return (
@@ -166,7 +168,7 @@ function MetaTable({ s }: { s: Show }): JSX.Element {
   }
   if (keywords.length) {
     rows.push(
-      <MetaRow key="keywords" label="Tag">
+      <MetaRow key="keywords" label={t("details.tags")}>
         <span className="tag-wrap">
           {keywords.map((k, i) => (
             <span key={i} className="keyword-tag">
@@ -179,7 +181,7 @@ function MetaTable({ s }: { s: Show }): JSX.Element {
   }
   if (statChips.length) {
     rows.push(
-      <MetaRow key="stats" label="Statistiche">
+      <MetaRow key="stats" label={t("details.stats")}>
         <span className="tag-wrap">
           {statChips.map((c) => (
             <span key={c.key} className="stat-chip">
@@ -192,7 +194,7 @@ function MetaTable({ s }: { s: Show }): JSX.Element {
   }
   if (links.length) {
     rows.push(
-      <MetaRow key="links" label="Link">
+      <MetaRow key="links" label={t("details.links")}>
         <span className="tag-wrap">
           {links.map((l, i) => (
             <a key={i} className="ext-tag" href={l.url} target="_blank" rel="noopener noreferrer">
@@ -219,7 +221,7 @@ function PersonCard({ person, role }: { person: Person & { name: string }; role:
     <div className="person-card">
       <div className="person-avatar">
         {person.image && !failed ? (
-          <img src={person.image} alt="" loading="lazy" onError={() => setFailed(true)} />
+          <img referrerPolicy="no-referrer" src={person.image} alt="" loading="lazy" onError={() => setFailed(true)} />
         ) : (
           person.name.slice(0, 1).toUpperCase()
         )}
@@ -232,14 +234,14 @@ function PersonCard({ person, role }: { person: Person & { name: string }; role:
 
 function CastSection({ s }: { s: Show }): JSX.Element | null {
   const people = [
-    ...(s.directors || []).map((p) => ({ person: p, role: "Regia" })),
-    ...(s.cast || []).map((p) => ({ person: p, role: "Cast" })),
+    ...(s.directors || []).map((p) => ({ person: p, role: t("details.director") })),
+    ...(s.cast || []).map((p) => ({ person: p, role: t("details.cast") })),
   ].filter((p): p is { person: Person & { name: string }; role: string } => Boolean(p.person?.name));
   if (!people.length) return null;
   return (
     <div id="castSection" style={{ display: "block" }}>
       <div className="detail-section">
-        <h2 className="section-title">Cast</h2>
+        <h2 className="section-title">{t("details.cast")}</h2>
         <div className="people-rail" id="castRail">
           {people.map((p, i) => (
             <PersonCard key={i} person={p.person} role={p.role} />
@@ -261,11 +263,11 @@ function SeasonsSection({ s }: { s: Show }): JSX.Element | null {
   return (
     <div id="seasonsSection" style={{ display: "block" }}>
       <div className="detail-section">
-        <h2 className="section-title">Stagioni</h2>
+        <h2 className="section-title">{t("details.seasons")}</h2>
         <div className="season-list" id="seasonList">
           {seasons.map((season) => {
-            const label = season.title || (season.number ? `Stagione ${season.number}` : "Episodi");
-            const meta = [season.episodeCount ? `${season.episodeCount} episodi` : "", formatDate(season.released) || ""]
+            const label = season.title || (season.number ? t("details.seasonN", { n: season.number }) : t("details.episodesFallback"));
+            const meta = [season.episodeCount ? t("details.episodeCount", { count: season.episodeCount }) : "", formatDate(season.released) || ""]
               .filter(Boolean)
               .join(" · ");
             return (
@@ -288,7 +290,7 @@ function RecommendationsSection({ s }: { s: Show }): JSX.Element | null {
   return (
     <div id="recommendationsSection" style={{ display: "block" }}>
       <div className="recommendations-section">
-        <h2 className="section-title">Raccomandati</h2>
+        <h2 className="section-title">{t("details.recommended")}</h2>
         <div className="rec-grid" id="recGrid">
           {recs.map((r, i) => {
             const to = `/details?id=${encodeURIComponent(r.id)}&provider=${encodeURIComponent(r.provider || getSelectedProvider())}`;
@@ -297,14 +299,14 @@ function RecommendationsSection({ s }: { s: Show }): JSX.Element | null {
             return (
               <AppLink key={`${r.id}-${i}`} to={to} className="rec-card">
                 {r.poster ? (
-                  <img src={r.poster} alt={r.title || ""} loading="lazy" />
+                  <img referrerPolicy="no-referrer" src={r.poster} alt={r.title || ""} loading="lazy" />
                 ) : (
                   <div className="rec-card-placeholder">
                     <IconFilm />
                   </div>
                 )}
                 <div className="rec-card-info">
-                  <div className="rec-card-title">{r.title || "Unknown"}</div>
+                  <div className="rec-card-title">{r.title || t("common.unknown")}</div>
                   {sub && <div className="rec-card-sub">{sub}</div>}
                   {r.rating ? <div className="rec-card-rating">★ {String(r.rating)}</div> : null}
                 </div>
@@ -359,7 +361,7 @@ function RatingModal({
         <div
           style={{ fontFamily: "'Bebas Neue',sans-serif", fontSize: "1.6rem", letterSpacing: "0.06em", marginBottom: 20 }}
         >
-          Il tuo voto
+          {t("details.rateTitle")}
         </div>
         <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap", marginBottom: 24 }}>
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
@@ -400,7 +402,7 @@ function RatingModal({
                 marginBottom: 12,
               }}
             >
-              Rimuovi voto
+              {t("details.removeRating")}
             </button>
             <br />
           </>
@@ -409,7 +411,7 @@ function RatingModal({
           onClick={onClose}
           style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", fontSize: "0.85rem", marginTop: 4 }}
         >
-          Annulla
+          {t("common.cancel")}
         </button>
       </div>
     </div>
@@ -460,7 +462,7 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
 
   const [busy, setBusy] = useState<string | null>(null);
   const [ratingOpen, setRatingOpen] = useState(false);
-  const [partyLabel, setPartyLabel] = useState("Watch Party");
+  const [partyStarting, setPartyStarting] = useState(false);
 
   const p = encodeURIComponent(provider);
   const id = encodeURIComponent(showId);
@@ -509,7 +511,7 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
   }
 
   async function startWatchParty() {
-    setPartyLabel("Starting…");
+    setPartyStarting(true);
     try {
       const room = await api<{ code: string }>("/api/rooms", {
         method: "POST",
@@ -519,9 +521,9 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
       if (provider) params.set("provider", provider);
       window.location.href = pageHref(`/watch?${params.toString()}`);
     } catch (err) {
-      setPartyLabel("Watch Party");
+      setPartyStarting(false);
       const message = err instanceof Error ? err.message : String(err);
-      alert(message === "Not authenticated" ? "Log in to start a watch party." : `Could not start watch party: ${message}`);
+      alert(message === "Not authenticated" ? t("details.partyLogin") : t("details.partyFailed", { message }));
     }
   }
 
@@ -545,21 +547,22 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
           <div className="backdrop-gradient" />
           <div className="backdrop-content">
             <Badges s={show} />
-            <h1 className="detail-title">{show.title || "Unknown"}</h1>
+            <h1 className="detail-title">{show.title || t("common.unknown")}</h1>
             <Subtitle s={show} />
             {show.overview ? <p className="detail-overview">{show.overview}</p> : null}
             <div className="cta-row">
               <a href={pageHref(watchPath)} className="btn-play">
-                ▶ &nbsp;Play
+                ▶ &nbsp;{t("details.play")}
               </a>
               <button id="wlBtn" className="btn-more" style={wlStyle} disabled={busy === "wl"} onClick={() => void toggleWatchlist()}>
-                {lib.inWatchlist ? "✓ In Watchlist" : "＋ Watchlist"}
+                {lib.inWatchlist ? t("details.inWatchlist") : t("details.addWatchlist")}
               </button>
               <button id="favBtn" className="btn-more" style={favStyle} disabled={busy === "fav"} onClick={() => void toggleFavorite()}>
-                {lib.favorite ? "♥ Favorito" : "♡ Preferiti"}
+                {lib.favorite ? t("details.isFavorite") : t("details.addFavorite")}
               </button>
+              {signedIn ? <AddToPlaylist provider={provider} showId={showId} className="btn-more" /> : null}
               <button id="ratingBtn" className="btn-more" style={ratingStyle} onClick={() => setRatingOpen(true)}>
-                {lib.rating ? `★ ${lib.rating}/10` : "☆ Vota"}
+                {lib.rating ? `★ ${lib.rating}/10` : t("details.rate")}
               </button>
               <button
                 id="shareBtn"
@@ -569,28 +572,28 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
                   openShare({
                     provider,
                     show_id: showId,
-                    summary: show.title ? `Sharing "${show.title}"` : undefined,
+                    summary: show.title ? t("details.sharing", { title: show.title }) : undefined,
                   })
                 }
               >
-                Share
+                {t("common.share")}
               </button>
               <button
                 id="watchPartyBtn"
                 className="btn-more"
                 style={CTA_BTN}
-                disabled={partyLabel !== "Watch Party"}
+                disabled={partyStarting}
                 onClick={() => void startWatchParty()}
               >
-                {partyLabel}
+                {partyStarting ? t("details.partyStarting") : t("watch.watchParty")}
               </button>
               {show.trailer ? (
                 <a href={show.trailer} target="_blank" rel="noopener noreferrer" className="btn-more">
-                  ▶ &nbsp;Trailer
+                  ▶ &nbsp;{t("details.trailer")}
                 </a>
               ) : null}
               <AppLink to="/catalog" className="btn-more">
-                ← &nbsp;Back
+                ← &nbsp;{t("details.back")}
               </AppLink>
             </div>
           </div>
@@ -600,7 +603,7 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
       <div className="details-panel" id="detailsPanel" style={{ display: "grid" }}>
         <div>
           <AppLink to="/catalog" className="back-link">
-            ← Back to Catalog
+            {t("details.backToCatalog")}
           </AppLink>
           <div id="detailsMeta">
             <MetaTable s={show} />
@@ -635,6 +638,7 @@ function EmptyState({ children }: { children: ReactNode }): JSX.Element {
 const LINK_STYLE: CSSProperties = { color: "var(--red)", textDecoration: "none", marginTop: 20, fontWeight: 600 };
 
 export default function DetailsPage(): JSX.Element {
+  useT(); // children read translations with plain t(); this re-renders the page when the language changes
   useLoadPreferences();
   const [params] = useSearchParams();
   const showId = params.get("id");
@@ -665,7 +669,10 @@ export default function DetailsPage(): JSX.Element {
     },
   });
 
-  const title = query.data?.kind === "ok" ? `${query.data.show.title || "Details"} — Streamio` : "Streamio - Details";
+  const title =
+    query.data?.kind === "ok"
+      ? t("details.tabTitleShow", { title: query.data.show.title || t("details.fallbackTitle") })
+      : t("details.tabTitle");
   usePageScope("details", title);
 
   useEffect(() => {
@@ -678,44 +685,42 @@ export default function DetailsPage(): JSX.Element {
   if (!showId) {
     body = (
       <EmptyState>
-        <h2>No Show Selected</h2>
-        <p>Please select a show from the catalog.</p>
+        <h2>{t("details.empty.noShow")}</h2>
+        <p>{t("details.empty.pick")}</p>
         <AppLink to="/catalog" style={LINK_STYLE}>
-          Browse Catalog →
+          {t("details.empty.browse")}
         </AppLink>
       </EmptyState>
     );
   } else if (query.isError) {
     body = (
       <EmptyState>
-        <h2>Error</h2>
+        <h2>{t("details.empty.error")}</h2>
         <p>{query.error.message}</p>
       </EmptyState>
     );
   } else if (!query.data) {
     body = (
       <EmptyState>
-        <h2>Loading...</h2>
-        <p>Fetching show details</p>
+        <h2>{t("common.loading")}</h2>
+        <p>{t("details.empty.fetching")}</p>
       </EmptyState>
     );
   } else if (query.data.kind === "gated") {
     body = (
       <EmptyState>
-        <h2>Not Available</h2>
-        <p>
-          This title is flagged 18+. Enable <code>{query.data.preference}</code> on your account to view it.
-        </p>
+        <h2>{t("details.empty.notAvailable")}</h2>
+        <p>{t("details.empty.gated", { pref: query.data.preference })}</p>
         <AppLink to="/account" style={LINK_STYLE}>
-          Go to Preferences →
+          {t("details.empty.goPrefs")}
         </AppLink>
       </EmptyState>
     );
   } else if (query.data.kind === "missing") {
     body = (
       <EmptyState>
-        <h2>Not Found</h2>
-        <p>This show could not be found.</p>
+        <h2>{t("details.empty.notFound")}</h2>
+        <p>{t("details.empty.notFoundBody")}</p>
       </EmptyState>
     );
   } else {

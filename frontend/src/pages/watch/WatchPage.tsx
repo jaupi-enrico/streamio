@@ -26,7 +26,8 @@ import { useSearchParams } from "react-router";
 import { AppLink } from "../../components/layout/AppLink";
 import { usePageScope } from "../../hooks/usePageScope";
 import { getName as providerLabel } from "../../lib/provider-names";
-import { STAT_LABELS, ageLabel, formatNumber, showFacts } from "../../lib/show-meta";
+import { t, useT } from "../../lib/i18n";
+import { ageLabel, formatNumber, showFacts, statLabels } from "../../lib/show-meta";
 import {
   episodeBadges,
   episodeLabel,
@@ -80,7 +81,7 @@ export default function WatchPage(): JSX.Element {
 
 const EMPTY: WatchSnapshot = {
   showId: "",
-  heading: "Loading...",
+  heading: "",
   show: null,
   error: null,
   placeholder: null,
@@ -94,16 +95,19 @@ const EMPTY: WatchSnapshot = {
   view: { seasonId: "all", query: "", compact: false },
   nowPlaying: null,
   servers: [],
-  serversNotice: { text: "Select an episode to see available servers", error: false },
+  serversNotice: { text: "", error: false },
   activeServer: -1,
 };
 
 function WatchView({ showId }: { showId: string }): JSX.Element {
+  const { t } = useT();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const session = useSession(videoRef, showId);
   const snap = useSnapshot(session, EMPTY);
-  const title = snap.show ? `${snap.show.title || "Watch"} — Streamio` : "Streamio - Watch";
+  const title = snap.show
+    ? t("watch.tabTitleShow", { title: snap.show.title || t("watch.fallbackTitle") })
+    : t("watch.tabTitle");
   usePageScope("watch", title);
 
   const navRef = useRef<HTMLElement | null>(null);
@@ -123,7 +127,7 @@ function WatchView({ showId }: { showId: string }): JSX.Element {
           STREAMIO
         </AppLink>
         <AppLink to={snap.showId ? `/details?id=${encodeURIComponent(snap.showId)}` : "/details"} className="back-btn" id="backBtn">
-          ← Back
+          {t("watch.back")}
         </AppLink>
       </nav>
 
@@ -138,7 +142,7 @@ function WatchView({ showId }: { showId: string }): JSX.Element {
             {snap.placeholder === null ? (
               <>
                 <div className="spinner" />
-                <p>Loading...</p>
+                <p>{t("common.loading")}</p>
               </>
             ) : (
               <p>{snap.placeholder}</p>
@@ -159,23 +163,25 @@ function WatchView({ showId }: { showId: string }): JSX.Element {
 
       {/* CONTENT */}
       <div className="content-area">
-        <ShowHeader heading={snap.heading} show={snap.show} />
+        <ShowHeader heading={snap === EMPTY ? t("common.loading") : snap.heading} show={snap.show} />
         <MetaStrip show={snap.show} />
         <div id="errorMsg">{snap.error && <div className="error-msg">{snap.error}</div>}</div>
 
         <NowPlaying ep={snap.nowPlaying} />
 
         <div className="section" id="episodesSection" style={{ display: snap.episodesSection ? "block" : "none" }}>
-          <div className="section-title">Episodes</div>
+          <div className="section-title">{t("watch.episodes")}</div>
           <EpisodeNav session={session} snap={snap} />
           <EpisodeGrid session={session} snap={snap} />
         </div>
 
         <div className="section">
-          <div className="section-title">Servers</div>
+          <div className="section-title">{t("watch.servers")}</div>
           <div className="btn-grid" id="serversGrid">
             {snap.serversNotice ? (
-              <p style={snap.serversNotice.error ? ERROR_TEXT : MUTED_TEXT}>{snap.serversNotice.text}</p>
+              <p style={snap.serversNotice.error ? ERROR_TEXT : MUTED_TEXT}>
+                {snap === EMPTY ? t("watch.pickEpisode") : snap.serversNotice.text}
+              </p>
             ) : (
               snap.servers.map((s, i) => (
                 <button
@@ -183,7 +189,7 @@ function WatchView({ showId }: { showId: string }): JSX.Element {
                   className={`srvbtn${snap.activeServer === i ? " active" : ""}`}
                   onClick={(e) => session?.playServer(i, e.currentTarget)}
                 >
-                  {s.name || s.server || "Server " + (i + 1)}
+                  {s.name || s.server || t("watch.serverN", { n: i + 1 })}
                 </button>
               ))
             )}
@@ -260,21 +266,22 @@ function ShowHeader({ heading, show }: { heading: string; show: WatchShow | null
  * the details page); a fact the source doesn't publish is dropped.
  */
 function MetaStrip({ show }: { show: WatchShow | null }): JSX.Element {
+  useT();
   const chips: { l: string; v: string }[] = [];
   if (show) {
     const stats = (show.details as { stats?: Record<string, number> } | null | undefined)?.stats;
-    if (show.rating) chips.push({ l: "Voto", v: `★ ${show.rating}` });
-    if (show.providerName) chips.push({ l: "Provider", v: providerLabel(show.providerName) });
+    if (show.rating) chips.push({ l: t("watch.chip.rating"), v: `★ ${show.rating}` });
+    if (show.providerName) chips.push({ l: t("watch.chip.provider"), v: providerLabel(show.providerName) });
     for (const f of showFacts(show)) chips.push({ l: f.label, v: String(f.value) });
     if (show.genres?.length)
       chips.push({
-        l: "Generi",
+        l: t("watch.chip.genres"),
         v: show.genres
           .map((g) => g.name)
           .slice(0, 3)
           .join(", "),
       });
-    for (const [key, label] of Object.entries(STAT_LABELS)) {
+    for (const [key, label] of Object.entries(statLabels())) {
       const value = formatNumber(stats?.[key]);
       if (value) chips.push({ l: label, v: value });
     }
@@ -303,7 +310,7 @@ function NowPlaying({ ep }: { ep: EpisodeCard | null }): JSX.Element {
   const hidden = !ep || (!title && !ep.overview && !ep.poster && !badges.length);
   return (
     <div className="now-playing" id="nowPlaying" hidden={hidden}>
-      <img className="now-playing-thumb" id="nowPlayingThumb" alt="" hidden={!ep?.poster} src={ep?.poster || undefined} />
+      <img referrerPolicy="no-referrer" className="now-playing-thumb" id="nowPlayingThumb" alt="" hidden={!ep?.poster} src={ep?.poster || undefined} />
       <div className="now-playing-body">
         <div className="now-playing-label" id="nowPlayingLabel">
           {ep ? episodeLabel(ep) : ""}
@@ -323,6 +330,7 @@ function NowPlaying({ ep }: { ep: EpisodeCard | null }): JSX.Element {
 }
 
 function EpisodeNav({ session, snap }: { session: WatchSession | null; snap: WatchSnapshot }): JSX.Element {
+  useT();
   const tabs = snap.show && snap.gridRendered ? seasonTabs(snap.show.seasons || [], snap.episodes) : [];
   const hidden = !snap.gridRendered || (snap.episodes.length < 2 && (snap.show?.seasons || []).length < 2);
   return (
@@ -346,9 +354,9 @@ function EpisodeNav({ session, snap }: { session: WatchSession | null; snap: Wat
           type="search"
           id="episodeFilter"
           className="episode-filter"
-          placeholder="Cerca episodio…"
+          placeholder={t("watch.episodeSearch")}
           autoComplete="off"
-          aria-label="Filtra episodi per numero o titolo"
+          aria-label={t("watch.episodeFilter")}
           value={snap.view.query}
           onChange={(e) => {
             const query = e.target.value;
@@ -363,7 +371,7 @@ function EpisodeNav({ session, snap }: { session: WatchSession | null; snap: Wat
           aria-pressed={snap.gridRendered ? snap.view.compact : undefined}
           onClick={() => session?.setView({ compact: !snap.view.compact })}
         >
-          {snap.gridRendered ? (snap.view.compact ? "Dettagli" : "Compatta") : ""}
+          {snap.gridRendered ? (snap.view.compact ? t("watch.density.details") : t("watch.density.compact")) : ""}
         </button>
       </div>
     </div>
@@ -377,6 +385,7 @@ function EpisodeNav({ session, snap }: { session: WatchSession | null; snap: Wat
  * thing that needs the element: scrolling to it.
  */
 function EpisodeGrid({ session, snap }: { session: WatchSession | null; snap: WatchSnapshot }): JSX.Element {
+  useT();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   useLayoutEffect(() => {
     if (!session) return;
@@ -419,7 +428,7 @@ function EpisodeGrid({ session, snap }: { session: WatchSession | null; snap: Wa
         )}
       </div>
       <p className="episode-empty" id="episodeEmpty" hidden={!snap.gridRendered || episodes.length > 0}>
-        Nessun episodio corrisponde.
+        {t("watch.noEpisodeMatch")}
       </p>
     </>
   );
@@ -450,7 +459,7 @@ function EpisodeCardButton({ ep, cls, width, spoilerFree, onClick, ref }: Episod
         {ep.poster && !spoilerFree ? (
           // The vanilla onerror removed the image and left the box empty.
           broken ? null : (
-            <img className="epcard-thumb-img" src={ep.poster} alt="" loading="lazy" onError={() => setBroken(true)} />
+            <img referrerPolicy="no-referrer" className="epcard-thumb-img" src={ep.poster} alt="" loading="lazy" onError={() => setBroken(true)} />
           )
         ) : (
           <span className="epcard-thumb-num">{String(ep.episodeNum)}</span>

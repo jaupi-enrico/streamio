@@ -109,6 +109,19 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 POWER_CONTROLLER_SECRET=
 ```
 
+## Sign-ups
+
+| Variable | Description |
+|---|---|
+| `REGISTRATION_MODE` | **Optional.** `open` (default), `invite` or `closed`. Only the value used *before* an admin saves a choice in Account → Admin → Sign-ups; the saved setting wins afterwards. Existing accounts always sign in. An unrecognised value is treated as `open`, so a typo can't lock everyone out. |
+
+## Observability
+
+| Variable | Description |
+|---|---|
+| `METRICS_TOKEN` | **Optional.** Enables `GET /internal/metrics` (Prometheus text format), gated by `Authorization: Bearer <token>` or `X-Metrics-Token`. Unset, the endpoint answers 404. Labels are route templates (never raw paths) and carry nothing about users or titles. Scrapes are excluded from the idle-shutdown activity clock, so Prometheus polling won't keep the machine awake. |
+| `AUDIT_RETENTION_DAYS` | **Optional**, default `180`. How long audit-log entries are kept; pruned once a day. `0`, negative or non-numeric values fall back to the default rather than deleting everything. |
+
 ## Chromecast
 
 Optional. Unset uses the shared receiver deployment

@@ -17,11 +17,13 @@ import {
   findActiveSkipSegment,
   formatTime,
   isEffectivelyFinished,
+  preferredAudioIndex,
   preferredSubtitleIndex,
   qualityRows,
   retryDelayMs,
   steppedRate,
 } from "./playback";
+import { cueAt, parseThumbsVtt, thumbsUrlFor } from "./thumbs";
 import { decodeManifestSource, isProgressiveSource, needsSourceProxy, playableSource, readRefererHeader } from "./stream";
 
 describe("stream", () => {
@@ -111,9 +113,9 @@ describe("episodes", () => {
     const list = [ep(1), { ...ep(2), seasonId: "s2" }];
     expect(seasonTabs([season], list)).toEqual([]);
     expect(seasonTabs([season, s2, { id: "s3", title: "Empty" }], list)).toEqual([
-      { id: "all", label: "Tutti", count: 2 },
-      { id: "s1", label: "Stagione 1", count: 1 },
-      { id: "s2", label: "Stagione 2", count: 1 },
+      { id: "all", label: "All", count: 2 },
+      { id: "s1", label: "Season 1", count: 1 },
+      { id: "s2", label: "Season 2", count: 1 },
     ]);
   });
 
@@ -187,5 +189,57 @@ describe("playback", () => {
     expect(steppedRate(1, 1)).toBe(1.25);
     expect(steppedRate(2, 1)).toBe(2);
     expect(steppedRate(1.1, -1)).toBe(0.75);
+  });
+});
+
+describe("preferredAudioIndex", () => {
+  it("leaves the stream's own default alone when no language is preferred", () => {
+    expect(preferredAudioIndex(["en", "it"], "")).toBe(-1);
+  });
+  it("picks the first rendition in the preferred language", () => {
+    expect(preferredAudioIndex(["en", "it", "it-IT"], "it")).toBe(1);
+    expect(preferredAudioIndex(["EN-us"], "en")).toBe(0);
+  });
+  it("is -1 when the language isn't offered, so playback keeps the default", () => {
+    expect(preferredAudioIndex(["en", "fr"], "it")).toBe(-1);
+    expect(preferredAudioIndex([undefined, null], "it")).toBe(-1);
+  });
+});
+
+describe("seek thumbnails", () => {
+  it("derives the VTT url only for a local title's master playlist", () => {
+    expect(thumbsUrlFor("https://h/streamio/api/local-media/abc-123/master.m3u8")).toBe(
+      "https://h/streamio/api/local-media/abc-123/thumbs/thumbs.vtt",
+    );
+    expect(thumbsUrlFor("https://h/api/local-media/abc/master.m3u8?x=1")).toBe(
+      "https://h/api/local-media/abc/thumbs/thumbs.vtt",
+    );
+    expect(thumbsUrlFor("https://cdn/x/master.m3u8")).toBeNull();
+    expect(thumbsUrlFor("not a url")).toBeNull();
+    expect(thumbsUrlFor(null)).toBeNull();
+  });
+
+  const VTT = [
+    "WEBVTT", "",
+    "00:00:00.000 --> 00:00:10.000", "sprite_1.jpg#xywh=0,0,160,90", "",
+    "00:00:10.000 --> 00:00:20.000", "sprite_1.jpg#xywh=160,0,160,90", "",
+    "garbage --> line", "nothing", "",
+    "00:01:40.000 --> 00:01:50.000", "sprite_2.jpg#xywh=0,0,160,90", "",
+  ].join("\n");
+
+  it("parses cues, resolves sprite urls and skips malformed ones", () => {
+    const cues = parseThumbsVtt(VTT, "https://h/api/local-media/abc/thumbs/thumbs.vtt");
+    expect(cues).toHaveLength(3);
+    expect(cues[1]).toMatchObject({ start: 10, end: 20, x: 160, y: 0, w: 160, h: 90 });
+    expect(cues[1]!.url).toBe("https://h/api/local-media/abc/thumbs/sprite_1.jpg");
+    expect(cues[2]!.start).toBe(100);
+  });
+
+  it("finds the cue under a time and clamps past the end", () => {
+    const cues = parseThumbsVtt(VTT, "https://h/t/thumbs.vtt");
+    expect(cueAt(cues, 0)!.x).toBe(0);
+    expect(cueAt(cues, 15)!.x).toBe(160);
+    expect(cueAt(cues, 99999)!.url).toContain("sprite_2.jpg");
+    expect(cueAt([], 5)).toBeNull();
   });
 });

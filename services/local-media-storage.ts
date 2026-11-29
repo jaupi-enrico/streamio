@@ -43,10 +43,69 @@ export function masterPlaylistPathFor(fileId: string): string {
   return path.join(hlsDirFor(fileId), "master.m3u8");
 }
 
+/** ffmpeg's own master, kept untouched: `master.m3u8` is rebuilt from it plus
+ *  the file's subtitle rows every time a track is added or removed. */
+export function baseMasterPathFor(fileId: string): string {
+  return path.join(hlsDirFor(fileId), "master.base.m3u8");
+}
+
+/** WebVTT files and their one-segment playlists, one pair per subtitle row. */
+export function subsDirFor(fileId: string): string {
+  return path.join(hlsDirFor(fileId), "subs");
+}
+
+/** Seek-bar sprite sheets and their `thumbs.vtt` index. */
+export function thumbsDirFor(fileId: string): string {
+  return path.join(hlsDirFor(fileId), "thumbs");
+}
+
 /** Best-effort recursive removal — used when a title/episode/file is
  *  deleted. Never throws: a leftover directory on disk is a cleanup nit, not
  *  a reason to fail the delete the admin actually asked for. */
 export async function removeMediaFiles(fileId: string): Promise<void> {
   await fs.promises.rm(originalDirFor(fileId), { recursive: true, force: true }).catch(() => {});
   await fs.promises.rm(hlsDirFor(fileId), { recursive: true, force: true }).catch(() => {});
+}
+
+async function walkSize(dir: string): Promise<number> {
+  let total = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) total += await walkSize(full);
+    else if (entry.isFile()) total += await fs.promises.stat(full).then((s) => s.size).catch(() => 0);
+  }
+  return total;
+}
+
+const SIZE_TTL_MS = 60_000;
+let sizeCache: { at: number; hls: number; originals: number } | null = null;
+
+/**
+ * Bytes on disk for the served HLS output and for originals still waiting to be
+ * encoded. A walk over every segment of a large library isn't free, and the
+ * admin page asks on every refresh, so the answer is kept for a minute.
+ */
+export async function mediaDiskUsage(): Promise<{ hlsBytes: number; originalsBytes: number }> {
+  if (!sizeCache || Date.now() - sizeCache.at > SIZE_TTL_MS) {
+    const [hls, originals] = await Promise.all([walkSize(HLS_DIR), walkSize(ORIGINALS_DIR)]);
+    sizeCache = { at: Date.now(), hls, originals };
+  }
+  return { hlsBytes: sizeCache.hls, originalsBytes: sizeCache.originals };
+}
+
+/** Free/total bytes of the volume holding the media, or null where the
+ *  platform can't say. */
+export async function mediaVolumeSpace(): Promise<{ freeBytes: number; totalBytes: number } | null> {
+  try {
+    const st = await fs.promises.statfs(LOCAL_MEDIA_DIR);
+    return { freeBytes: Number(st.bavail) * Number(st.bsize), totalBytes: Number(st.blocks) * Number(st.bsize) };
+  } catch {
+    return null;
+  }
 }

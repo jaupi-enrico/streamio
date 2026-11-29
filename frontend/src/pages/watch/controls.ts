@@ -16,9 +16,12 @@
  * a stream was shown, so before that no key does anything, not even `?`.
  */
 import type Hls from "hls.js";
+import { t } from "../../lib/i18n";
 import type { Preferences } from "../../lib/preferences";
 import { SPEED_STEPS, formatTime, qualityRows, steppedRate, type QualityRow } from "./logic/playback";
 import { buildShortcuts, findShortcut, type Shortcut } from "./logic/shortcuts";
+import { collectStats, type StatsRow } from "./logic/stats";
+import { cueAt, loadThumbs, thumbsUrlFor, type ThumbCue } from "./logic/thumbs";
 
 /** What the controls need from the page's session. */
 export interface ControlsHost {
@@ -31,6 +34,10 @@ export interface ControlsHost {
   skipSegment(): void;
   mediaTitle(): string;
   mediaArtwork(): string[];
+  /** The URL the player is loading, for the stats overlay's "delivery" row. */
+  streamUrl(): string | null;
+  /** Stops autoplay-next for the current episode (sleep timer: end of episode). */
+  stopAfterEpisode(): void;
 }
 
 export type OsdIcon =
@@ -53,6 +60,14 @@ export interface SubtitleMenu {
   active: boolean[];
 }
 
+export interface AudioMenu {
+  rows: string[];
+  active: number;
+}
+
+/** The sleep-timer choices. A number is minutes. */
+export type SleepChoice = "off" | "episode" | 15 | 30 | 60;
+
 export interface ControlsSnapshot {
   initialized: boolean;
   /** Drives the play button's glyph; flips only on the element's play/pause events. */
@@ -64,6 +79,11 @@ export interface ControlsSnapshot {
   quality: { rows: QualityRow[]; manual: number; autoLabel: string } | null;
   /** Null hides the Subtitles section. */
   subtitles: SubtitleMenu | null;
+  /** Null hides the Audio section: it only exists with two or more renditions. */
+  audio: AudioMenu | null;
+  /** Null while the stats overlay is closed. */
+  stats: StatsRow[] | null;
+  sleep: SleepChoice;
   theater: boolean;
   moreOpen: boolean;
   shortcutsOpen: boolean;
@@ -78,6 +98,9 @@ const INITIAL: ControlsSnapshot = {
   rate: 1,
   quality: null,
   subtitles: null,
+  audio: null,
+  stats: null,
+  sleep: "off",
   theater: false,
   moreOpen: false,
   shortcutsOpen: false,
@@ -108,6 +131,12 @@ export class PlayerControls {
   private listeners = new Set<() => void>();
   private cleanups: (() => void)[] = [];
   private disposed = false;
+  private statsTimer: ReturnType<typeof setInterval> | undefined;
+  private sleepTimer: ReturnType<typeof setTimeout> | undefined;
+  private thumbs: ThumbCue[] = [];
+  private thumbsAbort: AbortController | null = null;
+  private tipBox: HTMLElement | null = null;
+  private tipTime: HTMLElement | null = null;
   private osdTimer: ReturnType<typeof setTimeout> | undefined;
   private hideTimer: ReturnType<typeof setTimeout> | undefined;
   private pointerOverControls = false;
@@ -171,6 +200,9 @@ export class PlayerControls {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.thumbsAbort?.abort();
+    clearInterval(this.statsTimer);
+    clearTimeout(this.sleepTimer);
     clearTimeout(this.osdTimer);
     clearTimeout(this.hideTimer);
     for (const c of this.cleanups) c();
@@ -211,10 +243,10 @@ export class PlayerControls {
     const player = this.player;
     if (player.paused) {
       player.play()?.catch(() => {});
-      this.showOsd("play", "Play");
+      this.showOsd("play", t("watch.osd.play"));
     } else {
       player.pause();
-      this.showOsd("pause", "Pause");
+      this.showOsd("pause", t("watch.osd.pause"));
     }
   }
 
@@ -239,7 +271,7 @@ export class PlayerControls {
     player.muted = !player.muted;
     this.syncVolume();
     this.persistVolume();
-    this.showOsd(player.muted ? "volumeMute" : "volumeOn", player.muted ? "Muted" : "Unmuted");
+    this.showOsd(player.muted ? "volumeMute" : "volumeOn", player.muted ? t("watch.osd.muted") : t("watch.osd.unmuted"));
   }
 
   private persistVolume(): void {
@@ -314,20 +346,20 @@ export class PlayerControls {
     } catch {
       /* ignore */
     }
-    if (force === undefined) this.showOsd("theater", on ? "Theater mode" : "Normal size");
+    if (force === undefined) this.showOsd("theater", on ? t("watch.osd.theaterOn") : t("watch.osd.theaterOff"));
   }
 
   /** Next entry in the subtitle menu, wrapping back to "Off". */
   cycleSubtitles(): void {
     const menu = this.snap.subtitles;
     if (!menu || !menu.rows.length) {
-      this.showOsd("subtitles", "No subtitles");
+      this.showOsd("subtitles", t("watch.osd.noSubtitles"));
       return;
     }
     const activeIdx = menu.active.findIndex(Boolean);
     const next = (activeIdx + 1) % menu.rows.length;
     this.pickSubtitle(next);
-    this.showOsd("subtitles", menu.rows[next] || "Subtitles");
+    this.showOsd("subtitles", menu.rows[next] || t("watch.osd.subtitles"));
   }
 
   skipSegment(): void {
@@ -344,6 +376,55 @@ export class PlayerControls {
     else if (this.snap.moreOpen) this.set({ moreOpen: false });
     else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else if (document.body.classList.contains("theater")) this.toggleTheater(false);
+  }
+
+  // ── Playback stats ──
+
+  toggleStats(): void {
+    if (this.snap.stats) {
+      clearInterval(this.statsTimer);
+      this.set({ stats: null });
+      return;
+    }
+    const refresh = (): void => {
+      const hls = this.host.hls;
+      this.set({
+        stats: collectStats({
+          video: this.player,
+          hls,
+          viaProxy: (this.host.streamUrl() ?? "").includes("/api/cast-proxy"),
+        }),
+      });
+    };
+    refresh();
+    this.statsTimer = setInterval(refresh, 1000);
+  }
+
+  // ── Sleep timer ──
+
+  /**
+   * Pauses playback after N minutes, or — "episode" — lets this episode finish
+   * and then doesn't roll into the next. Replaces any earlier choice; "off"
+   * cancels it. Ending the stream or leaving the page clears the timeout.
+   */
+  setSleep(choice: SleepChoice): void {
+    clearTimeout(this.sleepTimer);
+    this.sleepTimer = undefined;
+    this.set({ sleep: choice });
+
+    if (choice === "off") {
+      this.showOsd("gauge", t("watch.osd.sleepOff"));
+    } else if (choice === "episode") {
+      this.host.stopAfterEpisode();
+      this.showOsd("gauge", t("watch.osd.sleepEpisode"));
+    } else {
+      this.sleepTimer = setTimeout(() => {
+        this.player.pause();
+        this.set({ sleep: "off" });
+        this.showOsd("pause", t("watch.osd.sleepPaused"));
+      }, choice * 60_000);
+      this.showOsd("gauge", t("watch.osd.sleepIn", { count: choice }));
+    }
   }
 
   // ── Menus and the shortcuts modal ──
@@ -386,7 +467,7 @@ export class PlayerControls {
   updateQualityMenu(): void {
     const hls = this.host.hls;
     if (!hls) return;
-    this.set({ quality: { rows: qualityRows(hls.levels), manual: -1, autoLabel: "Auto" } });
+    this.set({ quality: { rows: qualityRows(hls.levels), manual: -1, autoLabel: t("watch.quality.auto") } });
     this.updateQualityStyle();
   }
 
@@ -398,7 +479,7 @@ export class PlayerControls {
     const playing = hls.currentLevel;
     // In auto mode, say which rendition ABR settled on.
     const lvl = manual === -1 && playing >= 0 ? hls.levels[playing] : null;
-    const autoLabel = lvl && lvl.height ? `Auto (${lvl.height}p)` : "Auto";
+    const autoLabel = lvl && lvl.height ? t("watch.quality.autoRes", { height: lvl.height }) : t("watch.quality.auto");
     if (quality.manual !== manual || quality.autoLabel !== autoLabel)
       this.set({ quality: { ...quality, manual, autoLabel } });
   }
@@ -412,11 +493,50 @@ export class PlayerControls {
     this.updateQualityStyle();
   }
 
+  // ── Audio tracks ──
+
+  /** Rebuilds the menu from hls.js's alternate-audio renditions. */
+  updateAudioMenu(): void {
+    const tracks = this.host.hls?.audioTracks ?? [];
+    if (tracks.length < 2) {
+      if (this.snap.audio) this.set({ audio: null });
+      return;
+    }
+    this.set({
+      audio: {
+        rows: tracks.map((t, i) => t.name || t.lang || `Audio ${i + 1}`),
+        active: Math.max(0, this.host.hls!.audioTrack),
+      },
+    });
+  }
+
+  pickAudio(row: number): void {
+    const hls = this.host.hls;
+    const menu = this.snap.audio;
+    if (!hls || !menu || row < 0 || row >= menu.rows.length) return;
+    hls.audioTrack = row;
+    this.set({ audio: { ...menu, active: row } });
+  }
+
   // ── Subtitles ──
 
-  /** Rebuilds the menu from the element's text tracks and hls.js's subtitle renditions. */
+  /**
+   * The element's text tracks that are *not* hls.js's own. hls.js mirrors every
+   * subtitle rendition it parses onto the <video> as a TextTrack, so listing
+   * `textTracks` alongside `hls.subtitleTracks` showed each language twice —
+   * and picking the textTrack copy fought hls.js over which one was showing.
+   * What's left is the sideloaded <track> elements (see `addSubtitleTrack`).
+   */
+  private sideloadedTextTracks(): TextTrack[] {
+    const hlsNames = new Set((this.host.hls?.subtitleTracks ?? []).map((t) => t.name));
+    return [...this.player.textTracks].filter(
+      (t) => !(hlsNames.size && t.kind === "subtitles" && hlsNames.has(t.label)),
+    );
+  }
+
+  /** Rebuilds the menu from the sideloaded text tracks and hls.js's subtitle renditions. */
   updateSubtitleMenu(): void {
-    const textTracks = [...this.player.textTracks];
+    const textTracks = this.sideloadedTextTracks();
     const hls = this.host.hls;
     const hlsSubs = hls?.subtitleTracks || [];
     if (!textTracks.length && !hlsSubs.length) {
@@ -424,7 +544,7 @@ export class PlayerControls {
       return;
     }
     // "Off" starts unhighlighted, as on the vanilla page; only a pick marks it.
-    const rows = ["Off"];
+    const rows = [t("common.off")];
     const active = [false];
     textTracks.forEach((t, idx) => {
       rows.push(t.label || t.language || `Track ${idx + 1}`);
@@ -440,7 +560,7 @@ export class PlayerControls {
   pickSubtitle(row: number): void {
     const menu = this.snap.subtitles;
     if (!menu) return;
-    const textTracks = [...this.player.textTracks];
+    const textTracks = this.sideloadedTextTracks();
     const hls = this.host.hls;
     if (row === 0) {
       textTracks.forEach((t) => (t.mode = "hidden"));
@@ -505,12 +625,61 @@ export class PlayerControls {
     if (this.ui.current) this.ui.current.textContent = formatTime(fraction * d);
   }
 
+  /**
+   * Points the seek bar at a new stream's hover previews. Called for every
+   * stream the session loads; a source with no thumbnails (or a 404 for one)
+   * leaves the plain time tooltip in place.
+   */
+  setThumbnailSource(manifestUrl: string | null): void {
+    this.thumbsAbort?.abort();
+    this.thumbs = [];
+    const vtt = thumbsUrlFor(manifestUrl);
+    if (!vtt) return;
+    const ac = new AbortController();
+    this.thumbsAbort = ac;
+    void loadThumbs(vtt, ac.signal).then((cues) => {
+      if (ac.signal.aborted) return;
+      this.thumbs = cues;
+      // The first sheet covers the first ~15 minutes: have it cached before
+      // the first hover rather than flashing an empty box.
+      if (cues[0]) new Image().src = cues[0].url;
+    });
+  }
+
   private showTooltipAt(fraction: number): void {
     const d = this.duration();
     const tip = this.ui.tooltip;
     if (!d || !tip) return;
-    tip.textContent = formatTime(fraction * d);
-    tip.style.left = fraction * 100 + "%";
+    const t = fraction * d;
+    const cue = cueAt(this.thumbs, t);
+
+    if (!cue) {
+      tip.textContent = formatTime(t);
+      tip.classList.remove("has-thumb");
+      tip.style.left = fraction * 100 + "%";
+    } else {
+      // `textContent` above wipes the children, so rebuild when they're gone.
+      if (!this.tipBox || !this.tipTime || !tip.contains(this.tipBox)) {
+        this.tipBox = document.createElement("div");
+        this.tipBox.className = "progress-tooltip-thumb";
+        this.tipTime = document.createElement("span");
+        tip.replaceChildren(this.tipBox, this.tipTime);
+      }
+      tip.classList.add("has-thumb");
+      const box = this.tipBox.style;
+      box.width = `${cue.w}px`;
+      box.height = `${cue.h}px`;
+      box.backgroundImage = `url("${cue.url}")`;
+      box.backgroundPosition = `-${cue.x}px -${cue.y}px`;
+      this.tipTime.textContent = formatTime(t);
+      // Keep the preview inside the bar: centred on the cursor it would hang
+      // off either end near the edges.
+      const barW = this.ui.bar?.clientWidth ?? 0;
+      const half = cue.w / 2 + 6;
+      tip.style.left = barW > half * 2
+        ? `${Math.min(Math.max(fraction * barW, half), barW - half)}px`
+        : fraction * 100 + "%";
+    }
     tip.classList.add("show");
   }
 

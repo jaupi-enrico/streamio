@@ -11,6 +11,7 @@ import { AppLink } from "../../components/layout/AppLink";
 import { Spinner } from "../../components/ui/Spinner";
 import { usePageScope } from "../../hooks/usePageScope";
 import { saveAccessToken } from "../../lib/auth";
+import { useT } from "../../lib/i18n";
 import { apiUrl } from "../../lib/base";
 import { pageHref } from "../../lib/pages";
 import "./login.css";
@@ -55,19 +56,22 @@ function withDownloadToken(redirect: string, accessToken: string): string {
  */
 let exchangeStarted = false;
 
-const HEADINGS: Record<Mode, { heading: string; sub: string }> = {
-  login: { heading: "Welcome back", sub: "Sign in to continue watching." },
-  register: { heading: "Create account", sub: "Join Streamio to save your shows and history." },
-  reset: { heading: "Reset password", sub: "We'll email you a link to reset your password." },
-};
+const HEADING_KEY: Record<Mode, string> = { login: "login.welcome", register: "login.create", reset: "login.reset" };
 
 export default function LoginPage(): JSX.Element {
-  usePageScope("login", "Sign In - Streamio");
+  const { t } = useT();
+  usePageScope("login", t("login.tabTitle"));
 
   // Captured once per visit, before the code exchange strips them from the
   // address bar.
   const [initialParams] = useState(() => new URLSearchParams(window.location.search));
-  const [mode, setMode] = useState<Mode>("login");
+  // An invite link (`/login?invite=CODE`) opens straight on the sign-up form.
+  const [mode, setMode] = useState<Mode>(() => (initialParams.get("invite") ? "register" : "login"));
+  // Whether this server takes new accounts at all, or only with an invite.
+  // Shown, not enforced: the server re-checks every sign-up, so a failed lookup
+  // just leaves the form open and the server to say no.
+  const [signup, setSignup] = useState<"open" | "invite" | "closed">("open");
+  const [inviteCode, setInviteCode] = useState(() => initialParams.get("invite") ?? "");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [registerError, setRegisterError] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -118,9 +122,9 @@ export default function LoginPage(): JSX.Element {
             return;
           }
           // A bare login form would look like "your click did nothing".
-          setLoginError(data.error || "Accesso non riuscito. Riprova.");
+          setLoginError(data.error || t("login.err.signInFailed"));
         } catch {
-          setLoginError("Impossibile contattare il server. Riprova.");
+          setLoginError(t("login.err.network"));
         }
       })();
       return;
@@ -137,9 +141,27 @@ export default function LoginPage(): JSX.Element {
   const oauthRedirect = safeRedirect(initialParams.get("redirect"));
   function oauthHref(provider: "google" | "discord"): string {
     const base = apiUrl(`/api/auth/${provider}`);
-    if (oauthRedirect === "/") return base;
-    return `${base}?redirect=${encodeURIComponent(oauthRedirect)}`;
+    // A first-time provider sign-in is a sign-up, so it carries the invite code
+    // typed (or linked) on this page; the server ignores it for existing accounts.
+    const params = new URLSearchParams();
+    if (oauthRedirect !== "/") params.set("redirect", oauthRedirect);
+    if (inviteCode.trim()) params.set("invite", inviteCode.trim());
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
   }
+
+  useEffect(() => {
+    let live = true;
+    fetch(apiUrl("/api/auth/registration"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { mode?: string } | null) => {
+        if (live && (d?.mode === "invite" || d?.mode === "closed" || d?.mode === "open")) setSignup(d.mode);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
@@ -153,7 +175,7 @@ export default function LoginPage(): JSX.Element {
         body: JSON.stringify({ email: loginEmail, password: loginPassword }),
       });
       const data = (await res.json()) as { access_token?: string; error?: string };
-      if (!res.ok) throw new Error(data.error || "Login failed.");
+      if (!res.ok) throw new Error(data.error || t("login.err.loginFailed"));
       saveAccessToken(data.access_token);
       const redirect = safeRedirect(initialParams.get("redirect"));
       window.location.href = withDownloadToken(redirect, data.access_token ?? "");
@@ -167,7 +189,7 @@ export default function LoginPage(): JSX.Element {
     e.preventDefault();
     setRegisterError(null);
     if (regPassword.length < 8) {
-      setRegisterError("Password must be at least 8 characters.");
+      setRegisterError(t("login.err.passwordShort"));
       return;
     }
     setRegisterBusy(true);
@@ -180,10 +202,11 @@ export default function LoginPage(): JSX.Element {
           email: regEmail,
           password: regPassword,
           display_name: regName.trim() || undefined,
+          invite_code: inviteCode.trim() || undefined,
         }),
       });
       const data = (await res.json()) as { access_token?: string; error?: string };
-      if (!res.ok) throw new Error(data.error || "Registration failed.");
+      if (!res.ok) throw new Error(data.error || t("login.err.registerFailed"));
       saveAccessToken(data.access_token);
       window.location.href = pageHref("/account");
     } catch (err) {
@@ -212,7 +235,8 @@ export default function LoginPage(): JSX.Element {
   }
 
   const isReset = mode === "reset";
-  const { heading, sub } = HEADINGS[mode];
+  const heading = t(`${HEADING_KEY[mode]}.heading`);
+  const sub = t(`${HEADING_KEY[mode]}.sub`);
 
   return (
     <>
@@ -241,15 +265,16 @@ export default function LoginPage(): JSX.Element {
               data-mode="login"
               onClick={() => setMode("login")}
             >
-              Sign In
+              {t("login.signIn")}
             </button>
             <button
               type="button"
               className={`mode-tab${mode === "register" ? " active" : ""}`}
               data-mode="register"
+              hidden={signup === "closed"}
               onClick={() => setMode("register")}
             >
-              Create Account
+              {t("login.createAccount")}
             </button>
           </div>
 
@@ -258,18 +283,18 @@ export default function LoginPage(): JSX.Element {
               <span className="oauth-icon">
                 <img src={`${import.meta.env.BASE_URL}icons/google.svg`} alt="Google" />
               </span>{" "}
-              Continue with Google
+              {t("login.google")}
             </a>
             <a href={oauthHref("discord")} className="oauth-btn">
               <span className="oauth-icon">
                 <img src={`${import.meta.env.BASE_URL}icons/discord.svg`} alt="Discord" />
               </span>{" "}
-              Continue with Discord
+              {t("login.discord")}
             </a>
           </div>
 
           <div className="divider" id="dividerEl" style={{ display: isReset ? "none" : "flex" }}>
-            or continue with email
+            {t("login.divider")}
           </div>
 
           <form id="loginForm" style={{ display: mode === "login" ? "block" : "none" }} onSubmit={handleLogin}>
@@ -277,12 +302,12 @@ export default function LoginPage(): JSX.Element {
               {loginError}
             </div>
             <div className="field">
-              <label className="field-label">Email</label>
+              <label className="field-label">{t("login.email")}</label>
               <input
                 className="field-input"
                 id="loginEmail"
                 type="email"
-                placeholder="your@email.com"
+                placeholder={t("login.emailPlaceholder")}
                 required
                 autoComplete="email"
                 value={loginEmail}
@@ -290,7 +315,7 @@ export default function LoginPage(): JSX.Element {
               />
             </div>
             <div className="field">
-              <label className="field-label">Password</label>
+              <label className="field-label">{t("login.password")}</label>
               <input
                 className="field-input"
                 id="loginPassword"
@@ -311,37 +336,64 @@ export default function LoginPage(): JSX.Element {
                   setMode("reset");
                 }}
               >
-                Forgot password?
+                {t("login.forgot")}
               </a>
             </div>
             <button className="btn-submit" type="submit" id="loginSubmit" disabled={loginBusy}>
-              {loginBusy ? <Spinner /> : "Sign In"}
+              {loginBusy ? <Spinner /> : t("login.signIn")}
             </button>
           </form>
 
-          <form id="registerForm" style={{ display: mode === "register" ? "block" : "none" }} onSubmit={handleRegister}>
+          <form
+            id="registerForm"
+            className={signup === "closed" ? "signup-closed" : undefined}
+            style={{ display: mode === "register" ? "block" : "none" }}
+            onSubmit={handleRegister}
+          >
             <div className={`error-msg${registerError ? " show" : ""}`} id="registerError">
               {registerError}
             </div>
+            {signup === "closed" ? (
+              <p className="auth-note" id="signupClosed">
+                {t("login.signupClosedNote")}
+              </p>
+            ) : null}
+            {signup === "invite" ? (
+              <div className="field">
+                <label className="field-label">{t("login.inviteCode")}</label>
+                <input
+                  className="field-input"
+                  id="regInvite"
+                  type="text"
+                  placeholder="XXXXX-XXXXX"
+                  required
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                />
+              </div>
+            ) : null}
             <div className="field">
-              <label className="field-label">Display Name</label>
+              <label className="field-label">{t("login.displayName")}</label>
               <input
                 className="field-input"
                 id="regName"
                 type="text"
-                placeholder="How you'll appear"
+                placeholder={t("login.displayNamePlaceholder")}
                 autoComplete="name"
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
               />
             </div>
             <div className="field">
-              <label className="field-label">Email</label>
+              <label className="field-label">{t("login.email")}</label>
               <input
                 className="field-input"
                 id="regEmail"
                 type="email"
-                placeholder="your@email.com"
+                placeholder={t("login.emailPlaceholder")}
                 required
                 autoComplete="email"
                 value={regEmail}
@@ -349,12 +401,12 @@ export default function LoginPage(): JSX.Element {
               />
             </div>
             <div className="field">
-              <label className="field-label">Password</label>
+              <label className="field-label">{t("login.password")}</label>
               <input
                 className="field-input"
                 id="regPassword"
                 type="password"
-                placeholder="Min. 8 characters"
+                placeholder={t("login.passwordMin")}
                 required
                 autoComplete="new-password"
                 value={regPassword}
@@ -362,7 +414,7 @@ export default function LoginPage(): JSX.Element {
               />
             </div>
             <button className="btn-submit" type="submit" id="registerSubmit" disabled={registerBusy}>
-              {registerBusy ? <Spinner /> : "Create Account"}
+              {registerBusy ? <Spinner /> : t("login.createAccount")}
             </button>
           </form>
 
@@ -371,15 +423,15 @@ export default function LoginPage(): JSX.Element {
               {resetError}
             </div>
             <p style={{ fontSize: "0.85rem", color: "var(--muted)", marginBottom: 16 }}>
-              Enter your email and we'll send a reset link.
+              {t("login.resetHint")}
             </p>
             <div className="field">
-              <label className="field-label">Email</label>
+              <label className="field-label">{t("login.email")}</label>
               <input
                 className="field-input"
                 id="resetEmail"
                 type="email"
-                placeholder="your@email.com"
+                placeholder={t("login.emailPlaceholder")}
                 required
                 value={resetEmail}
                 onChange={(e) => setResetEmail(e.target.value)}
@@ -392,7 +444,7 @@ export default function LoginPage(): JSX.Element {
               disabled={resetState === "busy"}
               style={resetState === "sent" ? { background: "#1a6e33" } : undefined}
             >
-              {resetState === "busy" ? <Spinner /> : resetState === "sent" ? "✓ Check your inbox" : "Send Reset Link"}
+              {resetState === "busy" ? <Spinner /> : resetState === "sent" ? t("login.checkInbox") : t("login.sendReset")}
             </button>
             <p style={{ textAlign: "center", marginTop: 16, fontSize: "0.83rem" }}>
               <BackToLogin onClick={() => setMode("login")} />
@@ -402,7 +454,7 @@ export default function LoginPage(): JSX.Element {
           <div className="auth-footer" id="authFooter" style={{ display: isReset ? "none" : "block" }}>
             {mode === "register" ? (
               <>
-                Already have an account?{" "}
+                {t("login.haveAccount")}{" "}
                 <a
                   href="#"
                   onClick={(e) => {
@@ -410,22 +462,28 @@ export default function LoginPage(): JSX.Element {
                     setMode("login");
                   }}
                 >
-                  Sign in
+                  {t("login.signInLink")}
                 </a>
               </>
             ) : (
               <>
-                Don't have an account?{" "}
-                <a
-                  href="#"
-                  id="switchToRegister"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setMode("register");
-                  }}
-                >
-                  Sign up for free
-                </a>
+                {signup === "closed" ? (
+                  t("login.signupClosed")
+                ) : (
+                  <>
+                    {t("login.noAccount")}{" "}
+                    <a
+                      href="#"
+                      id="switchToRegister"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setMode("register");
+                      }}
+                    >
+                      {signup === "invite" ? t("login.signUpInvite") : t("login.signUpFree")}
+                    </a>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -437,6 +495,7 @@ export default function LoginPage(): JSX.Element {
 
 /** "← Back to sign in", with the vanilla page's inline hover colour. */
 function BackToLogin({ onClick }: { onClick: () => void }): JSX.Element {
+  const { t } = useT();
   const [hover, setHover] = useState(false);
   return (
     <a
@@ -450,7 +509,7 @@ function BackToLogin({ onClick }: { onClick: () => void }): JSX.Element {
         onClick();
       }}
     >
-      ← Back to sign in
+      {t("login.backToSignIn")}
     </a>
   );
 }

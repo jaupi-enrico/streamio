@@ -11,6 +11,7 @@
  * `frontend/src/lib/parity.test.ts` checks the output against the vanilla
  * module while both frontends are live.
  */
+import { formatNumber as formatNumberIntl, intlTag, t } from "./i18n";
 import type { ShowDetails } from "./types";
 
 /**
@@ -45,7 +46,7 @@ function year(value: unknown): string | null {
 function kindLabel(item: MetaItem): string {
   const published = item?.details?.contentType;
   if (published) return published;
-  return isSeries(item) ? "Serie" : "Film";
+  return isSeries(item) ? t("meta.kind.series") : t("meta.kind.film");
 }
 
 /** Parts in priority order, deduped and capped. */
@@ -62,14 +63,14 @@ export function showMetaParts(item: MetaItem | null | undefined, limit = 3): str
   // Episode counters only mean something for a series, and the most recent
   // episode is the more useful of the two on a "latest episodes" rail.
   if (d.latestEpisode) {
-    parts.push(`Ep ${d.latestEpisode}`);
+    parts.push(t("meta.episodeShort", { n: d.latestEpisode }));
   } else if (d.episodeCount) {
-    parts.push(`${d.episodeCount} ep`);
+    parts.push(t("meta.episodesCount", { count: d.episodeCount }));
   } else if (d.seasonCount) {
-    parts.push(d.seasonCount === 1 ? "1 stagione" : `${d.seasonCount} stagioni`);
+    parts.push(t("meta.seasonsCount", { count: d.seasonCount }));
   }
 
-  if (item.runtime) parts.push(`${item.runtime} min`);
+  if (item.runtime) parts.push(t("meta.minutes", { n: item.runtime }));
   if (item.quality) parts.push(item.quality);
   if (d.status) parts.push(d.status);
   if (d.studio) parts.push(d.studio);
@@ -87,22 +88,21 @@ export function showMeta(item: MetaItem | null | undefined, limit = 3): string {
 // The two pages render the same facts in different markup — a chip strip on
 // the watch page, a table on the details page.
 
-const AUDIO_LABELS = {
-  dubIta: "Doppiaggio ITA",
-  subIta: "Sottotitoli ITA",
-  original: "Audio originale",
-} as const;
+const AUDIO_KEYS = ["dubIta", "subIta", "original"] as const;
 
-export const STAT_LABELS = {
-  views: "Visualizzazioni",
-  dailyViews: "Visite oggi",
-  favorites: "Preferiti",
-  members: "Follower",
-  votes: "Voti",
-} as const;
+/** Looked up on use, not at import, so they follow the language. */
+export function statLabels(): Record<"views" | "dailyViews" | "favorites" | "members" | "votes", string> {
+  return {
+    views: t("meta.stat.views"),
+    dailyViews: t("meta.stat.dailyViews"),
+    favorites: t("meta.stat.favorites"),
+    members: t("meta.stat.members"),
+    votes: t("meta.stat.votes"),
+  };
+}
 
 export function formatNumber(n: unknown): string | null {
-  return typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("it-IT") : null;
+  return typeof n === "number" && Number.isFinite(n) ? formatNumberIntl(n) : null;
 }
 
 /**
@@ -115,7 +115,7 @@ export function formatDate(value: unknown): string | null {
   if (!iso) return String(value);
   const d = new Date(`${iso[0]}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleDateString("it-IT", {
+  return d.toLocaleDateString(intlTag(), {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -132,9 +132,7 @@ export function ageLabel(ageRating: unknown): string | null {
 /** The audio/subtitle tracks a source claims, as one line. */
 export function audioLabel(details: ShowDetails = {}): string | null {
   const audio = details.audio as Record<string, unknown> | undefined;
-  const tracks: string[] = Object.entries(AUDIO_LABELS)
-    .filter(([key]) => audio?.[key])
-    .map(([, label]) => label);
+  const tracks: string[] = AUDIO_KEYS.filter((key) => audio?.[key]).map((key) => t(`meta.audio.${key}`));
   if (audio?.language) tracks.push(String(audio.language));
   return tracks.join(" · ") || null;
 }
@@ -155,24 +153,24 @@ export function showFacts(item: MetaItem | null | undefined): Fact[] {
   const released = formatDate(d.releaseDate) || formatDate(String(item.released || "").slice(0, 10));
 
   const facts: [string, unknown][] = [
-    ["Titolo orig.", d.originalTitle],
-    ["Tipo", d.contentType],
-    ["Stato", d.status],
-    ["Uscita", released],
-    ["Ultimo ep.", formatDate(d.lastAirDate)],
-    ["Stagione", d.seasonLabel],
-    ["In onda", d.airDay],
-    ["Episodi", formatNumber(d.episodeCount)],
-    ["Ultimo episodio", d.latestEpisode ? `Ep ${d.latestEpisode}` : null],
-    ["Stagioni", formatNumber(d.seasonCount)],
-    ["Durata", item.runtime ? `${item.runtime} min` : null],
+    [t("meta.fact.original_title"), d.originalTitle],
+    [t("meta.fact.type"), d.contentType],
+    [t("meta.fact.status"), d.status],
+    [t("meta.fact.release"), released],
+    [t("meta.fact.last_episode_date"), formatDate(d.lastAirDate)],
+    [t("meta.fact.season"), d.seasonLabel],
+    [t("meta.fact.airs"), d.airDay],
+    [t("meta.fact.episodes"), formatNumber(d.episodeCount)],
+    [t("meta.fact.latest_episode"), d.latestEpisode ? t("meta.episodeShort", { n: String(d.latestEpisode) }) : null],
+    [t("meta.fact.seasons"), formatNumber(d.seasonCount)],
+    [t("meta.fact.runtime"), item.runtime ? t("meta.minutes", { n: item.runtime }) : null],
     // Per-episode runtime only earns a row when it isn't already `runtime`.
-    ["Durata ep.", d.episodeRuntime && d.episodeRuntime !== item.runtime ? `${d.episodeRuntime} min` : null],
-    ["Studio", d.studio],
-    ["Lingua orig.", d.originalLanguage],
-    ["Audio", audioLabel(d)],
-    ["Età", ageLabel(d.ageRating)],
-    ["Qualità", item.quality],
+    [t("meta.fact.episode_runtime"), d.episodeRuntime && d.episodeRuntime !== item.runtime ? t("meta.minutes", { n: d.episodeRuntime }) : null],
+    [t("meta.fact.studio"), d.studio],
+    [t("meta.fact.original_language"), d.originalLanguage],
+    [t("meta.fact.audio"), audioLabel(d)],
+    [t("meta.fact.age"), ageLabel(d.ageRating)],
+    [t("meta.fact.quality"), item.quality],
   ];
 
   return facts

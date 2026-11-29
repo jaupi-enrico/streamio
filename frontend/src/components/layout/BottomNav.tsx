@@ -1,14 +1,14 @@
 import type { JSX } from "react";
 import { useShareBadge } from "../../hooks/useShareBadge";
+import { useT } from "../../lib/i18n";
 import { AppLink } from "./AppLink";
 import { NotifBadge } from "./NotifBadge";
 import type { NavKey } from "./TopNav";
 
-const ITEMS: { key: NavKey; to: string; label: string; icon: JSX.Element }[] = [
+const ITEMS: { key: NavKey; to: string; icon: JSX.Element }[] = [
   {
     key: "home",
     to: "/",
-    label: "Home",
     icon: (
       <svg viewBox="0 0 24 24">
         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -19,7 +19,6 @@ const ITEMS: { key: NavKey; to: string; label: string; icon: JSX.Element }[] = [
   {
     key: "catalog",
     to: "/catalog",
-    label: "Catalog",
     icon: (
       <svg viewBox="0 0 24 24">
         <rect x="3" y="3" width="7" height="7" />
@@ -32,7 +31,6 @@ const ITEMS: { key: NavKey; to: string; label: string; icon: JSX.Element }[] = [
   {
     key: "search",
     to: "/search",
-    label: "Search",
     icon: (
       <svg viewBox="0 0 24 24">
         <circle cx="11" cy="11" r="8" />
@@ -43,7 +41,6 @@ const ITEMS: { key: NavKey; to: string; label: string; icon: JSX.Element }[] = [
   {
     key: "providers",
     to: "/providers",
-    label: "Providers",
     icon: (
       <svg viewBox="0 0 24 24">
         <polygon points="23 7 16 12 23 17 23 7" />
@@ -54,7 +51,6 @@ const ITEMS: { key: NavKey; to: string; label: string; icon: JSX.Element }[] = [
   {
     key: "account",
     to: "/account",
-    label: "Account",
     icon: (
       <svg viewBox="0 0 24 24">
         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
@@ -67,12 +63,13 @@ const ITEMS: { key: NavKey; to: string; label: string; icon: JSX.Element }[] = [
 /** The mobile bottom navigation, as on home/catalog/search/providers/details/account. */
 export function BottomNav({ active }: { active?: NavKey }): JSX.Element {
   const unread = useShareBadge();
+  const { t } = useT();
   return (
-    <div className="bottom-nav" aria-label="Mobile navigation" role="navigation">
+    <div className="bottom-nav" aria-label={t("nav.mobile")} role="navigation">
       {ITEMS.map((item) => (
         <AppLink key={item.key} to={item.to} className={`bottom-nav-item${item.key === active ? " active" : ""}`}>
           {item.icon}
-          {item.label}
+          {t(`nav.${item.key}`)}
           {item.key === "account" && <NotifBadge count={unread} />}
         </AppLink>
       ))}

@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from "react";
 import { Outlet } from "react-router";
 import { loginHref, restoreSession } from "../../lib/auth";
+import { useT } from "../../lib/i18n";
 
 type State = "checking" | "ok" | "unreachable";
 
@@ -14,6 +15,7 @@ type State = "checking" | "ok" | "unreachable";
  * optionalAuth because the Cast receiver and the app call them too.
  */
 export function RequireSession(): JSX.Element | null {
+  const { t } = useT();
   const [state, setState] = useState<State>("checking");
   const [attempt, setAttempt] = useState(0);
 
@@ -36,7 +38,7 @@ export function RequireSession(): JSX.Element | null {
   if (state === "checking") return null;
   return (
     <div style={{ padding: "4rem 1rem", textAlign: "center" }}>
-      <p>Could not reach the server to restore your session.</p>
+      <p>{t("session.unreachable")}</p>
       <button
         type="button"
         onClick={() => {
@@ -44,7 +46,7 @@ export function RequireSession(): JSX.Element | null {
           setAttempt((n) => n + 1);
         }}
       >
-        Retry
+        {t("common.retry")}
       </button>
     </div>
   );

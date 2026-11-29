@@ -45,7 +45,25 @@ Run from repo root (`web/`) unless noted.
   guarded axios client, through a redirect, or through a DNS-rebinding host. Same shape of failure
   as `test:device-login` — a range (or a hop) that quietly fails open logs nothing.
 
+- `npm run test:transcode` — real-ffmpeg test of the HLS package: two audio renditions with real
+  labels, extracted + sidecar subtitles (and the `X-TIMESTAMP-MAP` that keeps them in time), seek
+  thumbnails with no black cells, queue cancel/prioritize/dedupe, boot recovery. Needs ffmpeg on PATH;
+  uses a stub database. `tests/media-tracks.test.mjs` covers the pure half.
+- `npm run test:invites` / `test:playlists` / `test:observability` — need `DATABASE_URL` to a
+  migrated database (skip without it): atomic invite consumption, playlist ownership scoping, audit
+  redaction + metric label cardinality.
+
 No dev-server hot-reload from TS source; compile before `dev`/`start` pick up changes.
+
+**Test servers read the real `.env`.** `dotenv` is called from more than one module, one of them by a
+path relative to its own file, so running from another directory does *not* keep `SMTP_*`,
+`UPDATE_GITHUB_TOKEN` etc. out. Blank them explicitly (`SMTP_HOST= RESEND_API_KEY= …`) — dotenv
+never overrides a variable that is already set, even to an empty string — and point `DATABASE_URL`
+at a throwaway database, never the compose one: a new build's migrations apply on boot.
+
+**`core/providers/custom/` is gitignored but loaded.** `registry.ts` scans it deliberately (a local
+drop-in directory for providers that aren't part of this repo). Anything there runs in every process
+that builds `Core`, including tests — which is why a test using `Core` doesn't exit on its own.
 
 React frontend (`frontend/`, the only frontend — see "Frontend (`frontend/`)"):
 `npm run build` also builds it into `dist/frontend`; `npm run typecheck:frontend` (strict, not
@@ -348,6 +366,61 @@ everyone.
   `#roomBtn`. `details.html`'s "Watch Party" button creates a room and deep-links to
   `/watch?...&room=<code>`; `/rooms` is the join-by-code landing page.
 
+### Local media: tracks, thumbnails, queue (`services/transcode.service.ts`, `services/media-tracks.ts`)
+
+- **One package per file**: ffmpeg's `master.base.m3u8` is kept untouched; `master.m3u8` (the URL
+  clients get, unchanged) is *rebuilt* from it plus `local_subtitles` rows by `rebuildMaster`, so a
+  track can be added or removed without re-encoding. Pure text logic (language tags, `-var_stream_map`,
+  master rewrite, thumbnail VTT) is in `media-tracks.ts` and tested without ffmpeg.
+- **Audio is a shared alternate-audio group**, encoded once, not per rung. Rung dirs are `<name>/`,
+  audio `audio_<n>/`, subtitles `subs/<rowId>.vtt|.m3u8`, previews `thumbs/`.
+- **Subtitle VTTs carry `X-TIMESTAMP-MAP=MPEGTS:<n>,LOCAL:0`** measured from the first segment
+  (`timelineStart90k`). Don't drop it: ffmpeg's TS output starts ~1.4 s in, and cues without it show early.
+- **Thumbnails decode every frame.** `-skip_frame nokey` is faster but starves the `fps` filter on
+  long-GOP sources and leaves most of the sheet black; `tests/transcode.test.mjs` checks pixels.
+- **Extras never fail a conversion** (subtitles, thumbnails are best-effort); only the encode and the
+  master do. `media_info` (ffprobe summary) and `size_bytes` are stored on `local_media_files`.
+- **The queue** is one in-memory FIFO. `TranscodeService` is constructed in `server.ts` (shared with
+  the router and the metrics gauges) and `resumeStuck()` runs in `start()` after migrations. `cancel`
+  kills the child and *awaits* the job winding down (`silent` for a row being deleted — nothing to
+  update); `prioritize` moves a queued job behind the running one.
+- **Collections** (`local_collections*`, admin) become home rows in `LocalProvider.getHome`; every
+  edit calls `clearProviderCache`. **Playlists** (`playlists`, `playlist_items`, `/api/playlists`) are
+  per-user and scoped by `user_id` in *every* `PlaylistService` query.
+
+### Sign-up policy, audit log, metrics
+
+- **`RegistrationService`** owns the mode (`app_settings` `registration`, `REGISTRATION_MODE` as the
+  pre-save fallback, unknown → `open`) and invites. `authorize()` is the one gate: email registration
+  calls it in `auth.router.ts`, a provider sign-in that *creates* an account calls it in
+  `AccountService.upsertOAuthUser` (the invite code travels in the OAuth `pendingStates`). It takes an
+  invite use atomically; callers `refund()` if the account then isn't created.
+- **Audit**: `auditMutations(audit, area)` is `router.use`d on the settings and local-provider routers
+  and records every successful non-GET, so a new endpoint is covered by default. `redact()` strips
+  secret-looking keys — extend `SECRET_KEY_RE` when a new secret-bearing field appears. `record` never
+  throws. The filter uses `starts_with`, not `LIKE` (a `%` in the prefix was a wildcard).
+- **Metrics** (`prom-client`): label by `routeLabel` (route *template*) only — a raw path or id as a
+  label makes one series per title. `/internal/metrics` is off without `METRICS_TOKEN` and is in
+  `ACTIVITY_EXCLUDED_PATHS` so scraping doesn't keep the idle-shutdown clock alive.
+
+### Internationalization (`frontend/src/lib/i18n.ts`)
+
+Own tiny module: flat dotted keys, `{param}` interpolation, `_one`/`_other` plurals via
+`Intl.PluralRules`, lazy-loaded non-English catalogs, English fallback then the key. `useT()` for
+components, plain `t()` for controllers. The `language` preference **defaults to `en`** (what the site
+was before there was a choice — the "defaults equal what it did before" rule above); `auto` follows the
+browser. `applyGlobalPreferences` calls `setLocale`, and `loadPreferences` refreshes an expired access
+token once before giving up, or the stored language would silently not load. Data tables with English
+text (preference definitions, shortcut labels, stats rows) are translated *by key at render*
+(`tOr`, `pages/watch/logic/labels.ts`), not edited. `src/lib/i18n.test.ts` fails on key or
+`{placeholder}` drift between languages. The it/es/fr catalogs are machine-written and unreviewed.
+Every page, the watch page's room/cast/download panels and controller messages, and page titles are
+converted. Not converted: text that comes from the server — error messages (`{ error }` bodies), badge
+names/descriptions (`badges.catalog.ts`), provider/family labels — and emails. Page titles are passed to
+`usePageScope` as `t()` results, so a page must call `useT()` to re-title on a language change. A string
+that is both shown and compared against (`DELETE`, `SHUTDOWN`) is passed to `t()` as a `{word}` param,
+never translated.
+
 ### Legacy vanilla frontend (`public/`) — deleted
 
 The old static HTML/CSS/JS pages are gone (a ported copy of every page lives in `frontend/`; the
@@ -429,6 +502,12 @@ admin-only `/preview` mount is gone.
   (`apiUrl`, `wsUrl`, …) — unlike `public/`, nothing is root-relative, so path-prefixed installs
   work. Links go through `<AppLink>`/`pageHref()`: in-app when the page is ported
   (`lib/pages.ts` `IMPLEMENTED_PAGES` + `routes.tsx`, which must agree), the vanilla page otherwise.
+- **Tunnel-return service worker** (`/tunnel-sw.js`, rendered by `renderTunnelWorker` in
+  `routes/frontend-app.ts`, registered by `lib/tunnel-return.ts`). It sends navigations on a dead
+  tunnel hostname (network failure, Cloudflare 520–527/530) back to the same path under
+  `APP_URL`. It handles navigations only, never API or media requests. It is gated on
+  `REDIRECT_URL`; the target comes from config (`entryUrl`) and never from the browser, since a
+  forged target would stick. See [docs/features.md](docs/features.md#returning-from-a-dead-tunnel-hostname).
 - **Page CSS is copied verbatim** into `src/pages/<scope>/` and scoped at build time to
   `:root[data-page="<scope>"]` (`build/scope-page-css.ts`, keyframes renamed per page);
   `usePageScope()` sets the attribute. Class names match the vanilla DOM. `#root` is
@@ -620,6 +699,10 @@ described in `app/CLAUDE.md`.
   it calls itself (`/api/shows/:id`, `/api/seasons/:id/episodes`, `/api/episodes/:id/servers`,
   `POST /api/episodes/:id/video`, `/api/cast-proxy`, `/api/cast-log`) are a public contract in
   both directions, not internal routes.
+- **Registration refusals are part of the app contract.** `POST /api/auth/register` answers `403`
+  with `code` `REGISTRATION_CLOSED` | `INVITE_REQUIRED` | `INVITE_INVALID` and accepts an optional
+  `invite_code`; `GET /api/auth/registration` returns `{mode}`; OAuth takes `?invite=`. The Flutter
+  client must send/handle these before an install can go invite-only for app users.
 - **Resolved streams are never cached client-side.** `POST /api/episodes/:id/video` returns
   signed URLs expiring in minutes; clients re-resolve per playback attempt, a paused download
   re-resolves before resuming. Don't switch to long-lived URLs without updating both clients.

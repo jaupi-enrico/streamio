@@ -2,6 +2,7 @@ import { PlatformHandler } from "./core/models/PlatformHandler.js";
 import { Database } from "./database/db.js";
 import { Redis } from "./database/redis.js";
 import type { Genre } from "./core/models/index.js";
+import { recordCacheResult } from "./services/metrics.service.js";
 
 export class WebPlatformHandler extends PlatformHandler {
   db: Database;
@@ -105,19 +106,24 @@ export class WebPlatformHandler extends PlatformHandler {
       if (cached !== null && cached !== undefined) {
         // Entries written before the envelope existed: plain value, own TTL.
         if (typeof cached !== "object" || !("exp" in cached) || !("v" in cached)) {
+          recordCacheResult("hit");
           return cached as T;
         }
         if (Date.now() >= cached.exp) {
+          recordCacheResult("stale");
           // Stale: answer now, refresh behind it. A failed refresh keeps the
           // stale copy, which beats an error for a listing.
           this.fetchAndStore(key, ttl, fn, isEmpty, staleWindow).catch((err) =>
             console.warn("[cache] background refresh failed", key, String(err?.message ?? err))
           );
+        } else {
+          recordCacheResult("hit");
         }
         return cached.v as T;
       }
     }
 
+    recordCacheResult("miss");
     return this.fetchAndStore(key, ttl, fn, isEmpty, staleWindow);
   }
 

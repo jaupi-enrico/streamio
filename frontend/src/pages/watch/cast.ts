@@ -14,6 +14,7 @@
  */
 import { apiUrl } from "../../lib/base";
 import { getSelectedProvider } from "../../lib/provider-selection";
+import { t } from "../../lib/i18n";
 import type { EpisodeCard } from "./logic/episodes";
 import {
   CAST_NS,
@@ -296,7 +297,7 @@ export class CastController {
     const session = this.context?.getCurrentSession();
     if (!session) return false;
     this.loadMedia(session);
-    this.host.showPlayerMessage(`Playing on ${this.deviceName || "your TV"}`);
+    this.host.showPlayerMessage(t("watch.cast.playingOn", { device: this.deviceName || t("watch.cast.yourTv") }));
     return true;
   }
 
@@ -309,7 +310,7 @@ export class CastController {
       return;
     }
     if (!this.media) {
-      alert("Select a server and start playback before casting.");
+      alert(t("watch.cast.selectFirst"));
       return;
     }
     const context = this.context;
@@ -358,7 +359,7 @@ export class CastController {
     this.send({ type: "HELLO", v: 1 });
     this.openPanel();
     this.startProgressTimer();
-    if (this.host.inRoom) this.host.roomToast("Watch party sync pauses while casting");
+    if (this.host.inRoom) this.host.roomToast(t("watch.cast.syncPaused"));
   }
 
   private onSessionEnded(): void {
@@ -376,7 +377,7 @@ export class CastController {
     const player = this.host.player;
     const pos = this.remotePlayer?.currentTime;
     if (pos !== undefined && Number.isFinite(pos) && pos > 0 && player.readyState > 0) player.currentTime = pos;
-    this.host.showPlayerMessage("Casting stopped");
+    this.host.showPlayerMessage(t("watch.cast.stopped"));
   }
 
   // ── Load ──
@@ -523,11 +524,11 @@ export class CastController {
       return;
     }
     if (payload.type === "RECOVERING") {
-      this.host.showPlayerMessage(`Reconnecting the stream on ${this.deviceName}…`);
+      this.host.showPlayerMessage(t("watch.cast.reconnecting", { device: this.deviceName }));
       return;
     }
     if (payload.type === "ERROR") {
-      this.host.showPlayerMessage(`Cast error: ${payload.message || "playback failed"}`);
+      this.host.showPlayerMessage(t("watch.cast.error", { error: payload.message || t("watch.cast.playbackFailed") }));
     }
   }
 
@@ -652,13 +653,13 @@ export class CastController {
     const clock = (s: number): string => formatTime(Math.max(0, s || 0));
     const episodes = host.episodes.map((ep, i) => ({
       value: String(i),
-      label: `S${ep.seasonNum}E${ep.episodeNum} — ${ep.title || "Episode"}`,
+      label: `S${ep.seasonNum}E${ep.episodeNum} — ${ep.title || t("watch.cast.episode")}`,
     }));
     const tracks = rs?.subtitleTracks || [];
     const audio = rs?.audioTracks || [];
     this.store.set({
       view: {
-        deviceTitle: `Casting to ${this.deviceName || "TV"}`,
+        deviceTitle: t("watch.cast.castingTo", { device: this.deviceName || t("watch.cast.tv") }),
         title: rs?.showTitle || host.show?.title || "Streamio",
         sub: [rs?.episodeLabel || this.castEpisodeLabel, rs?.episodeTitle].filter(Boolean).join(" · "),
         poster: host.show?.poster || "",
@@ -669,14 +670,14 @@ export class CastController {
         muted: !!rp?.isMuted,
         volume: Math.round((rp?.volumeLevel ?? 1) * 100),
         autoplayNext: host.autoplayNextEnabled,
-        skipLabel: rs?.skipSegment ? rs.skipSegment.label || "Skip" : null,
+        skipLabel: rs?.skipSegment ? rs.skipSegment.label || t("watch.skip.generic") : null,
         episodes,
         episodeIndex: host.episodeIndex,
         subtitles: tracks.length
-          ? [{ value: "-1", label: "Subtitles off" }, ...tracks.map((t) => ({ value: String(t.id), label: t.name || t.lang || "" }))]
+          ? [{ value: "-1", label: t("watch.cast.subtitlesOff") }, ...tracks.map((tr) => ({ value: String(tr.id), label: tr.name || tr.lang || "" }))]
           : [],
         activeTrackId: rs?.activeTrackId ?? null,
-        audio: audio.map((t) => ({ value: String(t.id), label: t.name || t.lang || "" })),
+        audio: audio.map((tr) => ({ value: String(tr.id), label: tr.name || tr.lang || "" })),
         activeAudioTrackId: rs?.activeAudioTrackId != null && rs.activeAudioTrackId > 0 ? rs.activeAudioTrackId : null,
       },
     });

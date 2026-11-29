@@ -486,3 +486,23 @@ a.genre-tag:hover {
     .detail-section { padding: 28px 20px 0; }
     .season-list { grid-template-columns: 1fr; }
 }
+
+/* ── ADD TO PLAYLIST ── */
+.add-to-playlist { display: inline-block; }
+.atp-menu {
+    position: fixed; z-index: 1000; min-width: 240px; max-width: 320px;
+    background: #1a1a1a; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px;
+    padding: 8px; box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+}
+.atp-note { padding: 8px; font-size: 0.82rem; color: rgba(255,255,255,0.6); }
+.atp-row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; font-size: 0.86rem; cursor: pointer; }
+.atp-row:hover { background: rgba(255,255,255,0.07); }
+.atp-new { display: flex; gap: 6px; margin-top: 6px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.1); }
+.atp-new input {
+    flex: 1; min-width: 0; background: #0f0f0f; color: #fff; font: inherit; font-size: 0.84rem;
+    border: 1px solid rgba(255,255,255,0.18); border-radius: 6px; padding: 7px 10px;
+}
+.atp-new button {
+    background: #e50914; color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 0.82rem; cursor: pointer;
+}
+.atp-new button:disabled { opacity: 0.45; cursor: default; }

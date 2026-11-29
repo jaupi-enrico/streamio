@@ -79,6 +79,13 @@ export class RoomHub {
     this.emptySince.set(code.toUpperCase(), Date.now());
   }
 
+  /** Open websocket connections across every room (for the metrics endpoint). */
+  connectionCount(): number {
+    let n = 0;
+    for (const clients of this.rooms.values()) n += clients.size;
+    return n;
+  }
+
   async handleConnection(ws: WebSocket, room: RoomDetail, user: JwtPayload) {
     const member = room.members.find((m) => m.id === user.sub);
     const meta: ClientMeta = { userId: user.sub, displayName: member?.display_name ?? null };

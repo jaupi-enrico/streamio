@@ -21,7 +21,9 @@ import {
   IconVolumeMute,
   IconVolumeOn,
 } from "../../components/icons/icons";
-import type { ControlsSnapshot, OsdIcon, PlayerControls } from "./controls";
+import type { ControlsSnapshot, OsdIcon, PlayerControls, SleepChoice } from "./controls";
+import { useT } from "../../lib/i18n";
+import { shortcutGroupLabel, shortcutLabel, statsLabel, statsValue } from "./logic/labels";
 import { SPEED_STEPS } from "./logic/playback";
 import { shortcutGroups } from "./logic/shortcuts";
 import type { WatchSession } from "./session";
@@ -45,6 +47,8 @@ const OSD_ICONS: Record<OsdIcon, () => JSX.Element> = {
   volumeMute: IconVolumeMute,
 };
 
+const SLEEP_CHOICES: SleepChoice[] = ["off", 15, 30, 60, "episode"];
+
 const IDLE: ControlsSnapshot = {
   initialized: false,
   playing: false,
@@ -53,6 +57,9 @@ const IDLE: ControlsSnapshot = {
   rate: 1,
   quality: null,
   subtitles: null,
+  audio: null,
+  stats: null,
+  sleep: "off",
   theater: false,
   moreOpen: false,
   shortcutsOpen: false,
@@ -113,6 +120,7 @@ export function PlayerChrome({
   session: WatchSession | null;
   containerRef: RefObject<HTMLDivElement | null>;
 }): JSX.Element {
+  const { t } = useT();
   const controls = session?.controls ?? null;
   const c = useControls(controls);
   // Every handler waits for init, as the vanilla bindings did — except the
@@ -164,6 +172,17 @@ export function PlayerChrome({
         </span>
       </div>
 
+      {c.stats ? (
+        <dl className="stats-overlay" id="statsOverlay" aria-label={t("watch.stats.title")}>
+          {c.stats.map(([label, value]) => (
+            <div key={label}>
+              <dt>{statsLabel(label)}</dt>
+              <dd>{statsValue(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+
       <div className="player-controls" id="playerControls" ref={controlsRef}>
         <div className={`next-ep-prompt${up.nextShown ? " show" : ""}`} id="nextEpPrompt">
           <span id="nextEpLabel">{up.nextLabel}</span>
@@ -171,7 +190,7 @@ export function PlayerChrome({
             <svg className="icon-svg" viewBox="0 0 24 24">
               <polygon points="5 3 19 12 5 21 5 3" />
             </svg>{" "}
-            Play next
+            {t("watch.playNext")}
           </button>
           <button id="nextEpCancel" onClick={() => session?.upNext.cancelNext()}>
             ✕
@@ -204,7 +223,7 @@ export function PlayerChrome({
         </div>
         <div className="controls-row">
           <div className="controls-left">
-            <button className="pbtn" id="playBtn" title="Play/Pause" onClick={() => live?.togglePlayback()}>
+            <button className="pbtn" id="playBtn" title={t("watch.playPause")} onClick={() => live?.togglePlayback()}>
               <svg viewBox="0 0 24 24">
                 {c.playing ? (
                   <>
@@ -217,7 +236,7 @@ export function PlayerChrome({
               </svg>
             </button>
             <div className="volume-control">
-              <button className="pbtn" id="volumeBtn" title="Mute" onClick={() => live?.toggleMute()}>
+              <button className="pbtn" id="volumeBtn" title={t("watch.mute")} onClick={() => live?.toggleMute()}>
                 <svg viewBox="0 0 24 24">
                   <VolumeGlyph icon={c.volumeIcon} />
                 </svg>
@@ -234,7 +253,7 @@ export function PlayerChrome({
             </div>
           </div>
           <div className="controls-right">
-            <button className="pbtn" id="shareBtn" title="Share" onClick={() => live && session?.shareCurrent()}>
+            <button className="pbtn" id="shareBtn" title={t("watch.share")} onClick={() => live && session?.shareCurrent()}>
               <svg viewBox="0 0 24 24">
                 <circle cx="18" cy="5" r="3" />
                 <circle cx="6" cy="12" r="3" />
@@ -246,7 +265,7 @@ export function PlayerChrome({
             <button
               className={`pbtn${room.code ? " active" : ""}`}
               id="roomBtn"
-              title="Watch Party"
+              title={t("watch.watchParty")}
               onClick={() => session?.room.togglePanel()}
             >
               <svg viewBox="0 0 24 24">
@@ -259,7 +278,7 @@ export function PlayerChrome({
             <button
               className="pbtn"
               id="castBtn"
-              title="Cast to TV"
+              title={t("watch.cast")}
               style={{ display: cast.buttonDisplay, ...(cast.connected ? { color: "var(--red)" } : {}) }}
               onClick={() => session?.cast.onButtonClick()}
             >
@@ -268,7 +287,7 @@ export function PlayerChrome({
                 <line x1="2" y1="20" x2="2.01" y2="20" />
               </svg>
             </button>
-            <button className="pbtn" id="pipBtn" title="Picture in Picture" onClick={() => void live?.togglePip()}>
+            <button className="pbtn" id="pipBtn" title={t("watch.pip")} onClick={() => void live?.togglePip()}>
               <svg viewBox="0 0 24 24">
                 <rect x="2" y="4" width="20" height="16" rx="2" />
                 <rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor" />
@@ -277,14 +296,14 @@ export function PlayerChrome({
             <button
               className={`pbtn${c.theater ? " active" : ""}`}
               id="theaterBtn"
-              title="Theater mode (T)"
+              title={t("watch.theater")}
               onClick={() => live?.toggleTheater()}
             >
               <svg viewBox="0 0 24 24">
                 <rect x="2" y="6" width="20" height="12" rx="2" />
               </svg>
             </button>
-            <button className="pbtn" id="fullscreenBtn" title="Fullscreen (F)" onClick={() => live?.toggleFullscreen()}>
+            <button className="pbtn" id="fullscreenBtn" title={t("watch.fullscreen")} onClick={() => live?.toggleFullscreen()}>
               <svg viewBox="0 0 24 24">
                 <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
               </svg>
@@ -296,7 +315,7 @@ export function PlayerChrome({
               <button
                 className="pbtn"
                 id="moreBtn"
-                title="More options"
+                title={t("watch.more")}
                 ref={moreBtnRef}
                 onClick={(e) => {
                   if (!live) return;
@@ -312,7 +331,7 @@ export function PlayerChrome({
               </button>
               <div className={`dropdown more-dropdown${c.moreOpen ? " show" : ""}`} id="moreDropdown" ref={moreDropdownRef}>
                 <div className="more-section">
-                  <div className="more-section-title">Quality</div>
+                  <div className="more-section-title">{t("watch.menu.quality")}</div>
                   <div className="more-section-list" id="qualityDropdown">
                     {c.quality?.rows.map((r) => (
                       <button
@@ -326,9 +345,23 @@ export function PlayerChrome({
                     ))}
                   </div>
                 </div>
+                <div className="more-section" id="audioTrackSection" style={{ display: c.audio ? "block" : "none" }}>
+                  <div className="more-section-title">{t("watch.menu.audio")}</div>
+                  <div className="more-section-list" id="audioTrackDropdown">
+                    {c.audio?.rows.map((label, i) => (
+                      <button
+                        key={i}
+                        className={`dropdown-btn${c.audio!.active === i ? " active" : ""}`}
+                        onClick={() => controls?.pickAudio(i)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 {/* #subtitleBtn is the "Subtitles" section wrapper, not an icon button. */}
                 <div className="more-section" id="subtitleBtn" style={{ display: c.subtitles ? "block" : "none" }}>
-                  <div className="more-section-title">Subtitles</div>
+                  <div className="more-section-title">{t("watch.menu.subtitles")}</div>
                   <div className="more-section-list" id="subtitleDropdown">
                     {c.subtitles?.rows.map((label, i) => (
                       <button
@@ -342,7 +375,21 @@ export function PlayerChrome({
                   </div>
                 </div>
                 <div className="more-section">
-                  <div className="more-section-title">Speed</div>
+                  <div className="more-section-title">{t("watch.menu.sleep")}</div>
+                  <div className="more-section-list" id="sleepDropdown">
+                    {SLEEP_CHOICES.map((value) => (
+                      <button
+                        key={String(value)}
+                        className={`dropdown-btn${c.sleep === value ? " active" : ""}`}
+                        onClick={() => controls?.setSleep(value)}
+                      >
+                        {value === "off" ? t("common.off") : value === "episode" ? t("watch.sleep.episode") : t("watch.sleep.minutes", { count: value })}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="more-section">
+                  <div className="more-section-title">{t("watch.menu.speed")}</div>
                   <div className="more-section-list speed-row" id="speedDropdown">
                     {c.initialized &&
                       SPEED_STEPS.map((speed) => (
@@ -352,16 +399,16 @@ export function PlayerChrome({
                           data-speed={String(speed)}
                           onClick={() => controls?.setRate(speed)}
                         >
-                          {speed === 1 ? "Normal" : `${speed}×`}
+                          {speed === 1 ? t("watch.menu.normalSpeed") : `${speed}×`}
                         </button>
                       ))}
                   </div>
                 </div>
                 <div className="more-section">
-                  <div className="more-section-title">Download</div>
+                  <div className="more-section-title">{t("watch.menu.download")}</div>
                   <div className="more-section-list" id="downloadDropdown">
                     <button className="dropdown-btn" onClick={() => void session?.download.download()}>
-                      Download MP4
+                      {t("watch.menu.downloadMp4")}
                     </button>
                   </div>
                 </div>
@@ -373,7 +420,7 @@ export function PlayerChrome({
                         <IconKeyboard />{" "}
                       </>
                     )}
-                    Keyboard Shortcuts
+                    {t("watch.menu.shortcuts")}
                   </button>
                 </div>
               </div>
@@ -390,6 +437,7 @@ export function PlayerChrome({
  * cannot list a key that does nothing or miss one that works.
  */
 export function ShortcutsModal({ session }: { session: WatchSession | null }): JSX.Element {
+  const { t } = useT();
   const controls = session?.controls ?? null;
   const c = useControls(controls);
   const close = (): void => controls?.closeShortcuts();
@@ -398,7 +446,7 @@ export function ShortcutsModal({ session }: { session: WatchSession | null }): J
       <div className={`modal-overlay${c.shortcutsOpen ? " show" : ""}`} id="modalOverlay" onClick={close} />
       <div className={`shortcuts-modal${c.shortcutsOpen ? " show" : ""}`} id="shortcutsModal">
         <h3>
-          Keyboard Shortcuts
+          {t("watch.shortcuts.title")}
           <button className="shortcuts-close" onClick={close}>
             ✕
           </button>
@@ -408,7 +456,7 @@ export function ShortcutsModal({ session }: { session: WatchSession | null }): J
             controls &&
             shortcutGroups(controls.shortcuts).map((group) => (
               <section className="shortcuts-group" key={group.name}>
-                <h4>{group.name}</h4>
+                <h4>{shortcutGroupLabel(group.name)}</h4>
                 <div className="shortcuts-grid">
                   {group.items.map((item) => (
                     <div className="shortcut-item" key={item.keys.join()}>
@@ -420,7 +468,7 @@ export function ShortcutsModal({ session }: { session: WatchSession | null }): J
                           </Fragment>
                         ))}
                       </span>
-                      <span className="shortcut-label">{item.label}</span>
+                      <span className="shortcut-label">{shortcutLabel(item.label)}</span>
                     </div>
                   ))}
                 </div>

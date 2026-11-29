@@ -11,6 +11,7 @@ import { IconAlert, IconMail } from "../../components/icons/icons";
 import { ReactionBar } from "../../components/social/ReactionBar";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/auth";
+import { t, useT } from "../../lib/i18n";
 import { cachedShow, hydrateShowCache } from "./library-store";
 import { goToSharedContent } from "./navigate-to-show";
 import type { AccountUser, Person, ShareItem } from "./types";
@@ -38,8 +39,9 @@ function PersonRow({
   following: boolean;
   onToggle?: (person: Person, following: boolean) => Promise<void>;
 }): JSX.Element {
+  useT();
   const [busy, setBusy] = useState(false);
-  const name = person.display_name || "User";
+  const name = person.display_name || t("social.user");
   return (
     <div className="person-row">
       <div className="person-avatar">
@@ -67,7 +69,7 @@ function PersonRow({
             }
           }}
         >
-          {following ? "Unfollow" : "Follow"}
+          {following ? t("social.unfollow") : t("social.follow")}
         </button>
       )}
     </div>
@@ -75,13 +77,14 @@ function PersonRow({
 }
 
 export function SocialTab({ user, toast }: { user: AccountUser; toast: Toast }): JSX.Element {
+  useT();
   const [subtab, setSubtab] = useState<"people" | "shares">("people");
   return (
     <>
       <div className="section-head">
         <div>
-          <div className="section-title">Social</div>
-          <div className="section-sub">Follow people and manage shared content</div>
+          <div className="section-title">{t("social.title")}</div>
+          <div className="section-sub">{t("social.sub")}</div>
         </div>
       </div>
 
@@ -93,7 +96,7 @@ export function SocialTab({ user, toast }: { user: AccountUser; toast: Toast }):
           data-subtab="people"
           onClick={() => setSubtab("people")}
         >
-          People
+          {t("social.people")}
         </button>
         <button
           className={`btn ${subtab === "shares" ? "btn-secondary" : "btn-ghost"} btn-sm social-subtab${
@@ -102,7 +105,7 @@ export function SocialTab({ user, toast }: { user: AccountUser; toast: Toast }):
           data-subtab="shares"
           onClick={() => setSubtab("shares")}
         >
-          Shares
+          {t("social.shares")}
         </button>
       </div>
 
@@ -119,6 +122,7 @@ export function SocialTab({ user, toast }: { user: AccountUser; toast: Toast }):
 }
 
 function PeoplePane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.Element {
+  useT();
   const [counts, setCounts] = useState<{ followers: number; following: number }>({ followers: 0, following: 0 });
   const [followers, setFollowers] = useState<Person[] | "error" | null>(null);
   const [following, setFollowing] = useState<Person[] | "error" | null>(null);
@@ -193,7 +197,7 @@ function PeoplePane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
   }, [query]);
 
   async function toggleFollow(person: Person, isFollowing: boolean): Promise<void> {
-    const name = person.display_name || "User";
+    const name = person.display_name || t("social.user");
     try {
       if (isFollowing) {
         await api(`/api/social/follows/${person.id}`, { method: "DELETE" });
@@ -202,11 +206,11 @@ function PeoplePane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
           next.delete(person.id);
           return next;
         });
-        toast(`Unfollowed ${name}.`);
+        toast(t("social.unfollowed", { name }));
       } else {
         await api(`/api/social/follows/${person.id}`, { method: "POST" });
         setFollowedIds((prev) => new Set(prev).add(person.id));
-        toast(`Following ${name}.`);
+        toast(t("social.following", { name }));
       }
       void loadCounts();
     } catch (err) {
@@ -217,56 +221,56 @@ function PeoplePane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
   return (
     <>
       <div className="card">
-        <div className="card-title">Find People</div>
+        <div className="card-title">{t("social.find")}</div>
         <input
           className="field-input"
           type="text"
           id="peopleSearchInput"
-          placeholder="Search by display name…"
+          placeholder={t("social.searchPh")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         <div className="people-list" id="peopleSearchResults">
           {results === "error" ? (
-            <Note>Search failed.</Note>
+            <Note>{t("social.searchFailed")}</Note>
           ) : results === null ? null : results.length ? (
             results.map((r) => (
               <PersonRow key={r.id} person={r} mode="search" following={followedIds.has(r.id)} onToggle={toggleFollow} />
             ))
           ) : (
-            <Note>No matches.</Note>
+            <Note>{t("social.noMatches")}</Note>
           )}
         </div>
       </div>
 
       <div className="card">
-        <div className="card-title">Followers (<span id="followersCount">{counts.followers}</span>)</div>
+        <div className="card-title">{t("social.followersTitle", { count: counts.followers })}</div>
         <div className="people-list" id="followersList">
           {followers === null ? (
-            <Note>Loading…</Note>
+            <Note>{t("common.loading")}</Note>
           ) : followers === "error" ? (
-            <Note>Failed to load followers.</Note>
+            <Note>{t("social.followersFailed")}</Note>
           ) : followers.length ? (
             followers.map((p) => <PersonRow key={p.id} person={p} mode="view" following={false} />)
           ) : (
-            <Note>No followers yet.</Note>
+            <Note>{t("social.noFollowers")}</Note>
           )}
         </div>
       </div>
 
       <div className="card">
-        <div className="card-title">Following (<span id="followingCount">{counts.following}</span>)</div>
+        <div className="card-title">{t("social.followingTitle", { count: counts.following })}</div>
         <div className="people-list" id="followingList">
           {following === null ? (
-            <Note>Loading…</Note>
+            <Note>{t("common.loading")}</Note>
           ) : following === "error" ? (
-            <Note>Failed to load following.</Note>
+            <Note>{t("social.followingFailed")}</Note>
           ) : following.length ? (
             following.map((p) => (
               <PersonRow key={p.id} person={p} mode="following" following={followedIds.has(p.id)} onToggle={toggleFollow} />
             ))
           ) : (
-            <Note>Not following anyone yet.</Note>
+            <Note>{t("social.noFollowing")}</Note>
           )}
         </div>
       </div>
@@ -279,12 +283,13 @@ function shareContentLabel(item: ShareItem): string {
   if (item.episode_label) label += ` · ${item.episode_label}`;
   if (item.clip_start_seconds != null && item.clip_end_seconds != null) {
     const fmt = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    label += ` (clip ${fmt(item.clip_start_seconds)}–${fmt(item.clip_end_seconds)})`;
+    label += ` (${t("social.clipLabel", { start: fmt(item.clip_start_seconds), end: fmt(item.clip_end_seconds) })})`;
   }
   return label;
 }
 
 function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.Element {
+  useT();
   const [view, setView] = useState<"inbox" | "sent">("inbox");
   const [items, setItems] = useState<ShareItem[] | "error" | null>(null);
   const navigate = useNavigate();
@@ -350,7 +355,7 @@ function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
   async function remove(shareId: string): Promise<void> {
     try {
       await api(`/api/social/shares/${shareId}`, { method: "DELETE" });
-      toast("Share removed.");
+      toast(t("social.removed"));
       void load(view);
     } catch (err) {
       toast((err as Error).message, "error");
@@ -367,7 +372,7 @@ function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
           data-sharetab="inbox"
           onClick={() => setView("inbox")}
         >
-          Inbox
+          {t("social.inbox")}
         </button>
         <button
           className={`btn ${view === "sent" ? "btn-secondary" : "btn-ghost"} btn-sm share-subtab${
@@ -376,30 +381,28 @@ function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
           data-sharetab="sent"
           onClick={() => setView("sent")}
         >
-          Sent
+          {t("social.sent")}
         </button>
       </div>
       <div id="sharesContent">
         {items === null ? (
-          <Note>Loading…</Note>
+          <Note>{t("common.loading")}</Note>
         ) : items === "error" ? (
           <div className="empty">
             <div className="empty-icon">
               <IconAlert />
             </div>
-            <h3>Couldn&apos;t Load</h3>
-            <p>Failed to load shares.</p>
+            <h3>{t("stats.couldntLoad")}</h3>
+            <p>{t("social.sharesFailed")}</p>
           </div>
         ) : !items.length ? (
           <div className="empty">
             <div className="empty-icon">
               <IconMail />
             </div>
-            <h3>{view === "inbox" ? "Nothing Shared With You Yet" : "You Haven’t Shared Anything Yet"}</h3>
+            <h3>{view === "inbox" ? t("social.emptyInbox") : t("social.emptySent")}</h3>
             <p>
-              {view === "inbox"
-                ? "Shows, episodes, and clips people share with you will show up here."
-                : "Share a show or clip from its details page."}
+              {view === "inbox" ? t("social.emptyInboxHint") : t("social.emptySentHint")}
             </p>
           </div>
         ) : (
@@ -408,10 +411,10 @@ function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
               const who =
                 view === "inbox"
                   ? item.sender
-                    ? item.sender.display_name || "Someone"
+                    ? item.sender.display_name || t("social.someone")
                     : "…"
                   : item.recipients
-                    ? item.recipients.map((r) => r.display_name || "Someone").join(", ")
+                    ? item.recipients.map((r) => r.display_name || t("social.someone")).join(", ")
                     : "…";
               return (
                 <div
@@ -428,7 +431,7 @@ function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
                   }}
                 >
                   <div className="share-body">
-                    <div className="share-who">{view === "inbox" ? `From ${who}` : `To ${who}`}</div>
+                    <div className="share-who">{view === "inbox" ? t("social.from", { who }) : t("social.to", { who })}</div>
                     <div className="share-content-label">{shareContentLabel(item)}</div>
                     {item.message && <div className="share-message">&quot;{item.message}&quot;</div>}
                     {item.reactions ? (
@@ -444,7 +447,7 @@ function SharesPane({ user, toast }: { user: AccountUser; toast: Toast }): JSX.E
                   </div>
                   <button
                     className="btn btn-ghost btn-sm btn-icon share-delete"
-                    title="Delete"
+                    title={t("social.delete")}
                     onClick={(e) => {
                       e.stopPropagation();
                       void remove(item.id);

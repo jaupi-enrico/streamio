@@ -12,6 +12,7 @@
 import type { FFmpeg } from "@ffmpeg/ffmpeg";
 import { concatUint8Arrays, decryptAES128, parseMaster, parseMedia, pool, segmentIv, type HlsKey } from "./logic/hls-download";
 import { Store } from "./store";
+import { t } from "../../lib/i18n";
 
 export interface DownloadHost {
   /** hls.js's absolute manifest URL, else the URL last handed to the element. */
@@ -141,7 +142,7 @@ export class Downloader {
     try {
       await this.downloadMP4();
     } catch (err) {
-      alert("Download failed: " + (err as Error).message);
+      alert(t("watch.dl.failed", { error: (err as Error).message }));
     } finally {
       this.downloading = false;
     }
@@ -150,22 +151,22 @@ export class Downloader {
   private async downloadMP4(): Promise<void> {
     const manifestUrl = this.host.manifestUrl();
     if (!manifestUrl) {
-      alert("No video loaded");
+      alert(t("watch.dl.noVideo"));
       return;
     }
     const title = (this.host.title() || "video").replace(/\s+/g, "_");
     this.store.set({ toastShown: true });
     try {
-      this.progress("Analyzing stream...", 0);
+      this.progress(t("watch.dl.analyzing"), 0);
       const blob = await this.downloadHls(manifestUrl, title);
-      this.progress("Done", 100);
+      this.progress(t("watch.dl.done"), 100);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `${title}.mp4`;
       a.click();
     } catch (e) {
       console.error(e);
-      this.progress("Error: " + (e as Error).message, null);
+      this.progress(t("watch.dl.error", { error: (e as Error).message }), null);
     }
   }
 
@@ -190,9 +191,9 @@ export class Downloader {
       : undefined;
     const videoShare = audioLine ? 60 : 85;
 
-    this.progress(`Downloading video segments (0/${segments.length})`, 0);
+    this.progress(t("watch.dl.video", { done: 0, total: segments.length }), 0);
     const videoData = await downloadSegments(segments, key, (done, total) =>
-      this.progress(`Downloading video segments (${done}/${total})`, (done / total) * videoShare),
+      this.progress(t("watch.dl.video", { done, total }), (done / total) * videoShare),
     );
 
     let audioData: Uint8Array[] | null = null;
@@ -201,9 +202,9 @@ export class Downloader {
         const audioUrl = new URL(audioLine.split('URI="')[1]!.split('"')[0]!, baseUrl).href;
         const audioText = await (await fetch(audioUrl)).text();
         const audio = parseMedia(audioText, audioUrl);
-        this.progress(`Downloading audio segments (0/${audio.segments.length})`, videoShare);
+        this.progress(t("watch.dl.audio", { done: 0, total: audio.segments.length }), videoShare);
         audioData = await downloadSegments(audio.segments, audio.key, (done, total) =>
-          this.progress(`Downloading audio segments (${done}/${total})`, videoShare + (done / total) * (85 - videoShare)),
+          this.progress(t("watch.dl.audio", { done, total }), videoShare + (done / total) * (85 - videoShare)),
         );
       } catch (e) {
         console.warn("Audio failed:", e);
@@ -213,9 +214,9 @@ export class Downloader {
     const videoFlat = concatUint8Arrays(videoData);
     const audioFlat = audioData ? concatUint8Arrays(audioData) : null;
 
-    this.progress("Merging with ffmpeg...", 85);
+    this.progress(t("watch.dl.merging"), 85);
     return mergeFFmpeg(videoFlat, audioFlat, title, (frac) =>
-      this.progress(`Merging with ffmpeg... ${Math.round(frac * 100)}%`, 85 + frac * 13),
+      this.progress(t("watch.dl.mergingPct", { pct: Math.round(frac * 100) }), 85 + frac * 13),
     );
   }
 }

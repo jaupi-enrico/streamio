@@ -23,7 +23,13 @@ import { useStatusToast } from "../../components/ui/Toast";
 import { useAdminAccess } from "../../hooks/useAdminAccess";
 import { usePageScope } from "../../hooks/usePageScope";
 import { api } from "../../lib/auth";
+import { t, useT } from "../../lib/i18n";
 import { pageHref } from "../../lib/pages";
+import { CollectionsPanel } from "./CollectionsPanel";
+import { FileInfoModal } from "./FileInfoModal";
+import { LibraryTable } from "./LibraryTable";
+import { QueuePanel } from "./QueuePanel";
+import { StatsHeader } from "./StatsHeader";
 import { BASE, isCancelled, uploadFile, type UploadControl } from "./chunked-upload";
 import {
   endUploadState,
@@ -40,6 +46,7 @@ import "../account/account.css";
 import "../account/admin-local-provider.css";
 
 const ACCEPT = "video/*,.mkv,.ts,.m2ts,.vob,.divx";
+const VIEW_KEY = "streamio.admin.libraryView";
 
 // ── Types ──
 
@@ -53,6 +60,7 @@ interface TitleRow {
   released: string | null;
   runtime: number | null;
   tmdb_id: number | string | null;
+  created_at?: string;
   file_id: string | null;
   file_status: FileStatus;
   file_error: string | null;
@@ -127,28 +135,29 @@ function year(dateStr: string | null): string {
 }
 
 /** One title's headline state: a movie's own file, or a show's episodes rolled up. */
-function titleState(t: TitleRow): { cls: string; label: string } {
-  if (t.media_type === "movie") {
-    switch (t.file_status) {
+function titleState(row: TitleRow): { cls: string; label: string } {
+  if (row.media_type === "movie") {
+    switch (row.file_status) {
       case "ready":
-        return { cls: "ready", label: "Ready" };
+        return { cls: "ready", label: t("libp.state.ready") };
       case "transcoding":
-        return { cls: "working", label: "Processing" };
+        return { cls: "working", label: t("libp.state.processing") };
       case "pending":
-        return { cls: "working", label: "Queued" };
+        return { cls: "working", label: t("libp.state.queued") };
       case "failed":
-        return { cls: "failed", label: "Failed" };
+        return { cls: "failed", label: t("libp.state.failed") };
       default:
-        return { cls: "none", label: "No file" };
+        return { cls: "none", label: t("libp.state.noFile") };
     }
   }
-  const total = t.episode_count ?? 0;
-  const ready = t.episode_ready ?? 0;
-  if (!total) return { cls: "none", label: "No episodes" };
-  if (t.episode_failed) return { cls: "failed", label: `${ready}/${total} ready` };
-  if (t.episode_working) return { cls: "working", label: `${ready}/${total} ready` };
-  if (ready === total) return { cls: "ready", label: `${total} episode${total === 1 ? "" : "s"}` };
-  return { cls: "none", label: `${ready}/${total} ready` };
+  const total = row.episode_count ?? 0;
+  const ready = row.episode_ready ?? 0;
+  const readyOf = t("libp.state.readyOf", { ready, total });
+  if (!total) return { cls: "none", label: t("libp.state.noEpisodes") };
+  if (row.episode_failed) return { cls: "failed", label: readyOf };
+  if (row.episode_working) return { cls: "working", label: readyOf };
+  if (ready === total) return { cls: "ready", label: t("libp.state.episodes", { count: total }) };
+  return { cls: "none", label: readyOf };
 }
 
 // ── Shared bits ──
@@ -212,6 +221,8 @@ interface SlotProps {
   onPick: (slotKey: string, file: File) => void;
   onCancel: (slotKey: string) => void;
   onRetry: (fileId: string, slotKey: string) => void;
+  /** Opens the file's details (tracks, subtitles). Offered once it is ready. */
+  onInfo?: (fileId: string) => void;
 }
 
 /**
@@ -220,7 +231,8 @@ interface SlotProps {
  * wins — a re-render mid-upload must not wipe the progress bar. Subscribes
  * to its own slot only.
  */
-function Slot({ slotKey, label, file, inline = false, onPick, onCancel, onRetry }: SlotProps): JSX.Element {
+function Slot({ slotKey, label, file, inline = false, onPick, onCancel, onRetry, onInfo }: SlotProps): JSX.Element {
+  useT();
   const subscribe = useCallback((l: () => void) => subscribeSlot(slotKey, l), [slotKey]);
   const up = useSyncExternalStore(subscribe, () => getUpload(slotKey));
   const transcode = useSyncExternalStore(subscribe, () => getTranscode(slotKey));
@@ -235,45 +247,54 @@ function Slot({ slotKey, label, file, inline = false, onPick, onCancel, onRetry 
     const pct = up.total ? Math.round((up.loaded / up.total) * 100) : 0;
     pill = (
       <span className="pill working" data-slot-pill>
-        Uploading
+        {t("libp.uploading")}
       </span>
     );
     actions = (
       <button className="btn btn-ghost btn-sm" onClick={() => onCancel(slotKey)}>
-        Cancel
+        {t("common.cancel")}
       </button>
     );
     progress = (
-      <Progress percent={pct} label={`Uploading ${pct}%`} detail={`${formatBytes(up.loaded)} / ${formatBytes(up.total)}`} />
+      <Progress percent={pct} label={t("libp.uploadingPct", { pct })} detail={`${formatBytes(up.loaded)} / ${formatBytes(up.total)}`} />
     );
     sub = up.name;
   } else if (!file.id) {
     pill = (
       <span className="pill none" data-slot-pill>
-        No file
+        {t("libp.state.noFile")}
       </span>
     );
-    actions = <UploadButton slotKey={slotKey} label="Upload" onPick={onPick} />;
+    actions = <UploadButton slotKey={slotKey} label={t("libp.upload")} onPick={onPick} />;
   } else if (file.status === "ready") {
     pill = (
       <span className="pill ready" data-slot-pill>
-        Ready
+        {t("libp.state.ready")}
       </span>
     );
-    actions = <UploadButton slotKey={slotKey} label="Replace" onPick={onPick} />;
+    actions = (
+      <>
+        {onInfo ? (
+          <button className="btn btn-ghost btn-sm" onClick={() => onInfo(file.id as string)}>
+            {t("lib.slot.info")}
+          </button>
+        ) : null}
+        <UploadButton slotKey={slotKey} label={t("libp.replace")} onPick={onPick} />
+      </>
+    );
     sub = formatDuration(file.duration);
   } else if (file.status === "failed") {
     pill = (
       <span className="pill failed" data-slot-pill>
-        Failed
+        {t("libp.state.failed")}
       </span>
     );
     actions = (
       <>
         <button className="btn btn-ghost btn-sm" onClick={() => onRetry(file.id as string, slotKey)}>
-          Retry
+          {t("common.retry")}
         </button>
-        <UploadButton slotKey={slotKey} label="Replace" onPick={onPick} />
+        <UploadButton slotKey={slotKey} label={t("libp.replace")} onPick={onPick} />
       </>
     );
     errorRow = file.error ? <div className="slot-error">{file.error}</div> : null;
@@ -283,13 +304,13 @@ function Slot({ slotKey, label, file, inline = false, onPick, onCancel, onRetry 
     const pct = transcode?.percent ?? null;
     pill = (
       <span className="pill working" data-slot-pill>
-        {queued ? "Queued" : "Processing"}
+        {queued ? t("libp.state.queued") : t("libp.state.processing")}
       </span>
     );
     progress = (
       <Progress
         percent={queued ? null : pct}
-        label={queued ? "Waiting for the encoder" : pct === null ? "Processing" : `Processing ${pct}%`}
+        label={queued ? t("libp.waitingEncoder") : pct === null ? t("libp.state.processing") : t("libp.processingPct", { pct })}
         detail=""
       />
     );
@@ -343,6 +364,7 @@ function UploadButton({
 }
 
 function Dropzone({ slotKey, onPick }: { slotKey: string; onPick: (slotKey: string, file: File) => void }): JSX.Element {
+  useT();
   const [over, setOver] = useState(false);
   const stop = (e: DragEvent) => e.preventDefault();
   return (
@@ -379,10 +401,8 @@ function Dropzone({ slotKey, onPick }: { slotKey: string; onPick: (slotKey: stri
           if (file) onPick(slotKey, file);
         }}
       />
-      <div className="dropzone-title">Drop a video file here, or click to choose</div>
-      <div className="dropzone-sub">
-        Any format ffmpeg can read — mp4, mkv, avi, mov and the rest. It's converted for streaming after upload.
-      </div>
+      <div className="dropzone-title">{t("libp.dropTitle")}</div>
+      <div className="dropzone-sub">{t("libp.dropSub")}</div>
     </label>
   );
 }
@@ -390,8 +410,9 @@ function Dropzone({ slotKey, onPick }: { slotKey: string; onPick: (slotKey: stri
 // ── Page ──
 
 export default function AdminLocalProviderPage(): JSX.Element {
-  usePageScope("account", "My Library - Streamio", "italic");
+  usePageScope("account", t("libp.tabTitle"), "italic");
   const access = useAdminAccess();
+  useT();
   const queryClient = useQueryClient();
   const { toast, show } = useStatusToast(3500);
 
@@ -399,6 +420,15 @@ export default function AdminLocalProviderPage(): JSX.Element {
   const [titleModal, setTitleModal] = useState<null | "movie" | "tv">(null);
   const [seasonModal, setSeasonModal] = useState(false);
   const [episodeModal, setEpisodeModal] = useState<string | null>(null);
+  const [infoFileId, setInfoFileId] = useState<string | null>(null);
+  const [view, setViewState] = useState<"grid" | "table" | "collections">(() => {
+    try {
+      const saved = localStorage.getItem(VIEW_KEY);
+      return saved === "table" || saved === "collections" ? saved : "grid";
+    } catch {
+      return "grid";
+    }
+  });
   const pollers = useRef(new Map<string, ReturnType<typeof setInterval>>());
   const controls = useRef(new Map<string, UploadControl>());
 
@@ -412,6 +442,9 @@ export default function AdminLocalProviderPage(): JSX.Element {
     queryKey: ["local-titles"],
     enabled: access.data === "yes",
     retry: false,
+    // Uploads and conversions finish while the page is open (including ones
+    // started from another tab), and nothing else tells the grid.
+    refetchInterval: 10_000,
     queryFn: () => api<TitleRow[]>(`${BASE}/titles`),
   });
 
@@ -422,7 +455,22 @@ export default function AdminLocalProviderPage(): JSX.Element {
     queryFn: () => api<TitleDetail>(`${BASE}/titles/${detailId}`),
   });
 
-  const reloadTitles = () => queryClient.invalidateQueries({ queryKey: ["local-titles"] });
+  const reloadTitles = () => {
+    // Anything that changes a title's files also changes the queue and the
+    // header numbers.
+    void queryClient.invalidateQueries({ queryKey: ["local-queue"] });
+    void queryClient.invalidateQueries({ queryKey: ["local-stats"] });
+    return queryClient.invalidateQueries({ queryKey: ["local-titles"] });
+  };
+
+  function setView(next: "grid" | "table" | "collections"): void {
+    setViewState(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      /* private mode: the choice just doesn't persist */
+    }
+  }
   const refreshDetail = () => queryClient.invalidateQueries({ queryKey: ["local-title", detailId] });
 
   // A tab closed mid-upload leaves a partial file server-side; the sweeper
@@ -470,8 +518,8 @@ export default function AdminLocalProviderPage(): JSX.Element {
         clearInterval(handle);
         pollers.current.delete(fileId);
         setTranscodeState(slotKey, null);
-        if (file.status === "ready") show("Ready to play.");
-        else if (file.status === "failed") show("Conversion failed — see the error on the file.", "error");
+        if (file.status === "ready") show(t("libp.readyToPlay"));
+        else if (file.status === "failed") show(t("libp.conversionFailed"), "error");
         await refreshDetail();
         void reloadTitles();
       }, 3000);
@@ -513,7 +561,7 @@ export default function AdminLocalProviderPage(): JSX.Element {
       const fileId = await uploadFile(ctrl, kind, id, file, (loaded) => updateUploadState(slotKey, loaded));
       endUploadState(slotKey);
       controls.current.delete(slotKey);
-      show("Uploaded — converting for streaming now.");
+      show(t("libp.uploadedConverting"));
       await refreshDetail();
       pollFile(fileId, slotKey);
       void reloadTitles();
@@ -524,7 +572,7 @@ export default function AdminLocalProviderPage(): JSX.Element {
         api(`${BASE}/uploads/${ctrl.uploadId}`, { method: "DELETE" }).catch(() => {});
       }
       const cancelled = isCancelled(err);
-      show(cancelled ? "Upload cancelled." : (err instanceof Error && err.message) || "Upload failed.", cancelled ? "success" : "error");
+      show(cancelled ? t("libp.uploadCancelled") : (err instanceof Error && err.message) || t("libp.uploadFailed"), cancelled ? "success" : "error");
     }
   }
 
@@ -538,7 +586,7 @@ export default function AdminLocalProviderPage(): JSX.Element {
   async function retryFile(fileId: string, slotKey: string) {
     try {
       await api(`${BASE}/files/${fileId}/retry`, { method: "POST" });
-      show("Queued again.");
+      show(t("libp.queuedAgain"));
       await refreshDetail();
       pollFile(fileId, slotKey);
     } catch (err) {
@@ -546,57 +594,97 @@ export default function AdminLocalProviderPage(): JSX.Element {
     }
   }
 
-  const slotHandlers = { onPick: (k: string, f: File) => void startUpload(k, f), onCancel: cancelUpload, onRetry: (id: string, k: string) => void retryFile(id, k) };
+  const slotHandlers = {
+    onPick: (k: string, f: File) => void startUpload(k, f),
+    onCancel: cancelUpload,
+    onRetry: (id: string, k: string) => void retryFile(id, k),
+    onInfo: (id: string) => setInfoFileId(id),
+  };
+
+  async function bulkDelete(ids: string[]): Promise<void> {
+    if (!confirm(t("lib.bulk.confirmDelete", { count: ids.length }))) return;
+    try {
+      const res = await api<{ deleted: number }>(`${BASE}/titles/bulk-delete`, { method: "POST", body: { ids } });
+      show(t("lib.bulk.deleted", { count: res.deleted }));
+    } catch (err) {
+      show(err instanceof Error ? err.message : String(err), "error");
+    }
+    void reloadTitles();
+  }
+
+  async function bulkRetry(ids: string[]): Promise<void> {
+    try {
+      const res = await api<{ queued: number; skipped: number }>(`${BASE}/titles/bulk-retry`, { method: "POST", body: { ids } });
+      show(res.queued ? t("lib.bulk.retryQueued", { count: res.queued }) : t("lib.bulk.noneFailed"));
+    } catch (err) {
+      show(err instanceof Error ? err.message : String(err), "error");
+    }
+    void reloadTitles();
+  }
 
   // ── Library grid ──
 
   let content: JSX.Element;
   if (access.data === "unknown") {
     content = (
-      <Empty icon={<IconAlert />} title="Couldn't Check Access">
-        The server didn't answer. This isn't a permission problem — reload to try again.
+      <Empty icon={<IconAlert />} title={t("adminProviders.accessFailed")}>
+        {t("adminProviders.accessFailedBody")}
       </Empty>
     );
   } else if (!access.data || access.data === "no" || titles.isPending) {
     content = (
       <div className="empty">
         <div className="spinner" style={{ margin: "0 auto 16px" }} />
-        <div style={{ color: "var(--muted2)", fontSize: "0.85rem" }}>Loading library…</div>
+        <div style={{ color: "var(--muted2)", fontSize: "0.85rem" }}>{t("libp.loading")}</div>
       </div>
     );
   } else if (titles.isError) {
     content = (
-      <Empty icon={<IconAlert />} title="Couldn't Load">
+      <Empty icon={<IconAlert />} title={t("stats.couldntLoad")}>
         {titles.error.message}
       </Empty>
     );
   } else if (!titles.data.length) {
     content = (
-      <Empty icon={<IconFilm />} title="Nothing Here Yet">
-        Add a movie or a show, then upload the video file for it.
+      <Empty icon={<IconFilm />} title={t("libp.nothingYet")}>
+        {t("libp.nothingYetBody")}
       </Empty>
+    );
+  } else if (view === "collections") {
+    content = <CollectionsPanel titles={titles.data} onMessage={(text, kind) => show(text, kind)} />;
+  } else if (view === "table") {
+    content = (
+      <LibraryTable
+        rows={titles.data}
+        stateOf={titleState}
+        onOpen={setDetailId}
+        onBulkDelete={bulkDelete}
+        onBulkRetry={bulkRetry}
+      />
     );
   } else {
     content = (
       <div className="lib-grid">
-        {titles.data.map((t) => {
-          const state = titleState(t);
-          const meta = [t.media_type === "movie" ? "Movie" : "Show", year(t.released)].filter(Boolean).join(" · ");
+        {titles.data.map((row) => {
+          const state = titleState(row);
+          const meta = [row.media_type === "movie" ? t("libp.kind.movie") : t("libp.kind.show"), year(row.released)]
+            .filter(Boolean)
+            .join(" · ");
           return (
-            <button className="lib-card" data-open={t.id} type="button" key={t.id} onClick={() => setDetailId(t.id)}>
+            <button className="lib-card" data-open={row.id} type="button" key={row.id} onClick={() => setDetailId(row.id)}>
               <div className="lib-poster">
-                {t.poster ? (
-                  <img src={t.poster} alt="" loading="lazy" />
+                {row.poster ? (
+                  <img src={row.poster} alt="" loading="lazy" />
                 ) : (
                   <div className="lib-poster-empty">
                     <IconFilm />
                   </div>
                 )}
-                <span className="lib-kind">{t.media_type === "movie" ? "Movie" : "TV"}</span>
+                <span className="lib-kind">{row.media_type === "movie" ? t("libp.kind.movie") : t("libp.kind.tv")}</span>
                 <span className={`pill ${state.cls}`}>{state.label}</span>
               </div>
               <div>
-                <div className="lib-card-title">{t.title}</div>
+                <div className="lib-card-title">{row.title}</div>
                 <div className="lib-card-meta">{meta}</div>
               </div>
             </button>
@@ -606,59 +694,43 @@ export default function AdminLocalProviderPage(): JSX.Element {
     );
   }
 
-  const stats = (() => {
-    const list = titles.data ?? [];
-    if (!list.length) return null;
-    const movies = list.filter((t) => t.media_type === "movie").length;
-    const shows = list.length - movies;
-    const working = list.filter((t) => titleState(t).cls === "working").length;
-    const failed = list.filter((t) => titleState(t).cls === "failed").length;
-    const chips: { num: number; label: string; cls?: string }[] = [
-      { num: movies, label: movies === 1 ? "Movie" : "Movies" },
-      { num: shows, label: shows === 1 ? "Show" : "Shows" },
-    ];
-    if (working) chips.push({ num: working, label: "Processing", cls: "busy" });
-    if (failed) chips.push({ num: failed, label: "Needs attention", cls: "bad" });
-    return chips;
-  })();
-
   // ── Detail sheet ──
 
-  function detailBody(t: TitleDetail): JSX.Element {
-    if (t.media_type === "movie") {
-      const key = slotKeyFor("movie", t.id);
-      const hasSomething = Boolean(getUpload(key)) || Boolean(t.file_id);
+  function detailBody(d: TitleDetail): JSX.Element {
+    if (d.media_type === "movie") {
+      const key = slotKeyFor("movie", d.id);
+      const hasSomething = Boolean(getUpload(key)) || Boolean(d.file_id);
       return hasSomething ? (
-        <Slot slotKey={key} label="Video file" file={fileOf(t)} {...slotHandlers} />
+        <Slot slotKey={key} label={t("libp.videoFile")} file={fileOf(d)} {...slotHandlers} />
       ) : (
         <Dropzone slotKey={key} onPick={slotHandlers.onPick} />
       );
     }
 
-    const seasons = t.seasons ?? [];
+    const seasons = d.seasons ?? [];
     return (
       <>
         <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
           <button className="btn btn-ghost btn-sm" onClick={() => setSeasonModal(true)}>
-            + Add Season
+            {t("libp.addSeason")}
           </button>
         </div>
         {seasons.length === 0 ? (
-          <div className="hint-row">No seasons yet — add one to start uploading episodes.</div>
+          <div className="hint-row">{t("libp.noSeasons")}</div>
         ) : (
           seasons.map((s) => (
             <div className="season" key={s.id}>
               <div className="season-head">
                 <span className="season-name">
-                  Season {s.number}
+                  {t("libp.season", { n: s.number })}
                   {s.name ? ` · ${s.name}` : ""}
                 </span>
                 <button className="btn btn-ghost btn-sm" onClick={() => setEpisodeModal(s.id)}>
-                  + Episode
+                  {t("libp.addEpisodeBtn")}
                 </button>
               </div>
               {(s.episodes ?? []).length === 0 ? (
-                <div className="hint-row">No episodes in this season yet.</div>
+                <div className="hint-row">{t("libp.noEpisodesSeason")}</div>
               ) : (
                 <div className="ep-list">
                   {(s.episodes ?? []).map((e) => (
@@ -668,7 +740,7 @@ export default function AdminLocalProviderPage(): JSX.Element {
                       label={
                         <>
                           <span className="ep-num">E{String(e.number).padStart(2, "0")}</span>
-                          {e.title || "Untitled"}
+                          {e.title || t("libp.untitled")}
                         </>
                       }
                       file={fileOf(e)}
@@ -686,13 +758,13 @@ export default function AdminLocalProviderPage(): JSX.Element {
   }
 
   async function deleteTitle() {
-    const t = detail.data;
-    if (!t) return;
-    if (!confirm(`Delete "${t.title}"? Its uploaded video files go too.`)) return;
+    const d = detail.data;
+    if (!d) return;
+    if (!confirm(t("libp.deleteConfirm", { title: d.title }))) return;
     try {
-      await api(`${BASE}/titles/${t.id}`, { method: "DELETE" });
+      await api(`${BASE}/titles/${d.id}`, { method: "DELETE" });
       setDetailId(null);
-      show("Deleted.");
+      show(t("libp.deleted"));
       void reloadTitles();
     } catch (err) {
       show(err instanceof Error ? err.message : String(err), "error");
@@ -703,33 +775,47 @@ export default function AdminLocalProviderPage(): JSX.Element {
     <>
       <TopNav signOut />
 
-      <div className="page-body">
+      <div className="page-body page-body-offset">
         <div className="section-head">
           <div>
-            <div className="section-title">My Library</div>
+            <div className="section-title">{t("libp.title")}</div>
             <div className="section-sub">
-              Your own movies and shows, uploaded here and played through the <strong>local</strong> provider.{" "}
-              <AppLink to="/admin/providers">← Manage Providers</AppLink>
+              {t("libp.sub")} <AppLink to="/admin/providers">{t("libp.backToProviders")}</AppLink>
             </div>
           </div>
           <div className="lib-head-actions">
             <button className="btn btn-secondary btn-sm" id="addMovieBtn" onClick={() => setTitleModal("movie")}>
-              + Add Movie
+              {t("libp.addMovie")}
             </button>
             <button className="btn btn-secondary btn-sm" id="addShowBtn" onClick={() => setTitleModal("tv")}>
-              + Add Show
+              {t("libp.addShow")}
             </button>
           </div>
         </div>
 
-        <div id="libStats" className="lib-stats" hidden={!stats}>
-          {(stats ?? []).map((c) => (
-            <div className="stat" key={c.label}>
-              <span className={`stat-num ${c.cls || ""}`}>{c.num}</span>
-              <span className="stat-label">{c.label}</span>
-            </div>
-          ))}
-        </div>
+        <StatsHeader enabled={access.data === "yes"} />
+        <QueuePanel
+          enabled={access.data === "yes"}
+          onMessage={(text, kind) => show(text, kind)}
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: ["local-titles"] });
+            if (detailId) void refreshDetail();
+          }}
+        />
+
+        {titles.data?.length ? (
+          <div className="view-toggle" role="group" aria-label={t("lib.view.label")}>
+            <button type="button" className={view === "grid" ? "active" : ""} aria-pressed={view === "grid"} onClick={() => setView("grid")}>
+              {t("lib.view.grid")}
+            </button>
+            <button type="button" className={view === "table" ? "active" : ""} aria-pressed={view === "table"} onClick={() => setView("table")}>
+              {t("lib.view.table")}
+            </button>
+            <button type="button" className={view === "collections" ? "active" : ""} aria-pressed={view === "collections"} onClick={() => setView("collections")}>
+              {t("lib.view.collections")}
+            </button>
+          </div>
+        ) : null}
 
         <div id="titlesContent">{content}</div>
       </div>
@@ -739,7 +825,7 @@ export default function AdminLocalProviderPage(): JSX.Element {
         onClose={() => setTitleModal(null)}
         onCreated={async (id) => {
           setTitleModal(null);
-          show("Added.");
+          show(t("libp.added"));
           await reloadTitles();
           setDetailId(id);
         }}
@@ -758,7 +844,7 @@ export default function AdminLocalProviderPage(): JSX.Element {
         <div className="modal modal-lg">
           <div id="detailContent">
             {detail.isError ? (
-              <Empty icon={<IconAlert />} title="Couldn't Load">
+              <Empty icon={<IconAlert />} title={t("stats.couldntLoad")}>
                 {detail.error.message}
               </Empty>
             ) : !detail.data ? (
@@ -781,9 +867,9 @@ export default function AdminLocalProviderPage(): JSX.Element {
                     <div className="detail-title">{detail.data.title}</div>
                     <div className="detail-meta">
                       {[
-                        detail.data.media_type === "movie" ? "Movie" : "TV Show",
+                        detail.data.media_type === "movie" ? t("libp.kind.movie") : t("libp.kind.tvShow"),
                         year(detail.data.released),
-                        detail.data.runtime ? `${detail.data.runtime} min` : "",
+                        detail.data.runtime ? t("libp.minutes", { n: detail.data.runtime }) : "",
                         detail.data.tmdb_id ? `TMDB ${detail.data.tmdb_id}` : "",
                       ]
                         .filter(Boolean)
@@ -798,37 +884,39 @@ export default function AdminLocalProviderPage(): JSX.Element {
           </div>
           <div className="modal-actions">
             <button className="btn btn-danger" id="deleteTitleBtn" onClick={() => void deleteTitle()}>
-              Delete
+              {t("common.delete")}
             </button>
             <button className="btn btn-primary" id="closeDetailBtn" onClick={() => setDetailId(null)}>
-              Done
+              {t("libp.done")}
             </button>
           </div>
         </div>
       </Modal>
 
+      <FileInfoModal fileId={infoFileId} onClose={() => setInfoFileId(null)} onMessage={(text, kind) => show(text, kind)} />
+
       <NumberedModal
         id="seasonModal"
         idPrefix="season"
         open={seasonModal}
-        title="Add Season"
-        desc="For a show you're filling in by hand."
-        numberLabel="Season Number"
+        title={t("libp.addSeasonTitle")}
+        desc={t("libp.addSeasonDesc")}
+        numberLabel={t("libp.seasonNumber")}
         min={0}
-        nameLabel="Name"
-        namePlaceholder="Optional"
-        submitLabel="Add"
+        nameLabel={t("libp.name")}
+        namePlaceholder={t("libp.optional")}
+        submitLabel={t("libp.add")}
         initialNumber={nextFree((detail.data?.seasons ?? []).map((s) => s.number), 1)}
         onCancel={() => setSeasonModal(false)}
         onSubmit={async (number, name) => {
           if (!Number.isFinite(number) || number < 0) {
-            show("Season number is required.", "error");
+            show(t("libp.seasonRequired"), "error");
             return;
           }
           try {
             await api(`${BASE}/titles/${detail.data?.id}/seasons`, { method: "POST", body: { number, name: name || undefined } });
             setSeasonModal(false);
-            show("Season added.");
+            show(t("libp.seasonAdded"));
             await refreshDetail();
             void reloadTitles();
           } catch (err) {
@@ -841,13 +929,13 @@ export default function AdminLocalProviderPage(): JSX.Element {
         id="episodeModal"
         idPrefix="episode"
         open={Boolean(episodeModal)}
-        title="Add Episode"
-        desc="The video file is uploaded afterwards, from the episode's row."
-        numberLabel="Episode Number"
+        title={t("libp.addEpisodeTitle")}
+        desc={t("libp.addEpisodeDesc")}
+        numberLabel={t("libp.episodeNumber")}
         min={1}
-        nameLabel="Title"
-        namePlaceholder="Optional"
-        submitLabel="Add"
+        nameLabel={t("libp.titleLabel")}
+        namePlaceholder={t("libp.optional")}
+        submitLabel={t("libp.add")}
         initialNumber={nextFree(
           ((detail.data?.seasons ?? []).find((s) => s.id === episodeModal)?.episodes ?? []).map((e) => e.number),
           1,
@@ -855,13 +943,13 @@ export default function AdminLocalProviderPage(): JSX.Element {
         onCancel={() => setEpisodeModal(null)}
         onSubmit={async (number, name) => {
           if (!Number.isFinite(number) || number < 1) {
-            show("Episode number is required.", "error");
+            show(t("libp.episodeRequired"), "error");
             return;
           }
           try {
             await api(`${BASE}/seasons/${episodeModal}/episodes`, { method: "POST", body: { number, title: name || undefined } });
             setEpisodeModal(null);
-            show("Episode added.");
+            show(t("libp.episodeAdded"));
             await refreshDetail();
             void reloadTitles();
           } catch (err) {
@@ -894,6 +982,7 @@ function AddTitleModal({
   onCreated: (id: string) => void | Promise<void>;
   onError: (msg: string) => void;
 }): JSX.Element {
+  useT();
   const [tmdbId, setTmdbId] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -907,7 +996,7 @@ function AddTitleModal({
 
   async function save() {
     if (!tmdbId.trim() && !title.trim()) {
-      onError("Give a TMDB id or a title.");
+      onError(t("libp.needIdOrTitle"));
       return;
     }
     setBusy(true);
@@ -928,34 +1017,32 @@ function AddTitleModal({
     <Modal id="titleModal" open={Boolean(kind)}>
       <div className="modal">
         <div className="modal-title" id="titleModalTitle">
-          {kind === "tv" ? "Add Show" : "Add Movie"}
+          {kind === "tv" ? t("libp.addShowTitle") : t("libp.addMovieTitle")}
         </div>
-        <div className="modal-desc">Give a TMDB id to fill everything in automatically, or just type a title.</div>
+        <div className="modal-desc">{t("libp.addTitleDesc")}</div>
         <div className="form-grid full" style={{ gap: 14 }}>
           <div className="field">
-            <label className="field-label">TMDB ID</label>
+            <label className="field-label">{t("libp.tmdbId")}</label>
             <input
               className="field-input"
               id="titleTmdbInput"
               type="number"
               min={1}
-              placeholder="e.g. 603"
+              placeholder={t("libp.tmdbPh")}
               value={tmdbId}
               onChange={(e) => setTmdbId(e.target.value)}
             />
             <span className="field-hint" id="titleTmdbHint">
-              {kind === "tv"
-                ? "Fills in the show and pre-creates every season and episode."
-                : "Fills in title, overview, poster and genres."}
+              {kind === "tv" ? t("libp.tmdbHintTv") : t("libp.tmdbHintMovie")}
             </span>
           </div>
           <div className="field">
-            <label className="field-label">Title</label>
+            <label className="field-label">{t("libp.titleLabel")}</label>
             <input
               className="field-input"
               id="titleNameInput"
               type="text"
-              placeholder="Required if no TMDB id"
+              placeholder={t("libp.titleRequiredPh")}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -963,10 +1050,10 @@ function AddTitleModal({
         </div>
         <div className="modal-actions">
           <button className="btn btn-ghost" id="cancelTitleBtn" onClick={onClose}>
-            Cancel
+            {t("common.cancel")}
           </button>
           <button className="btn btn-primary" id="saveTitleBtn" disabled={busy} onClick={() => void save()}>
-            {busy ? "Creating…" : "Create"}
+            {busy ? t("libp.creating") : t("common.create")}
           </button>
         </div>
       </div>
@@ -1004,6 +1091,7 @@ function NumberedModal({
   onCancel: () => void;
   onSubmit: (number: number, name: string) => void | Promise<void>;
 }): JSX.Element {
+  useT();
   const [number, setNumber] = useState(String(initialNumber));
   const [name, setName] = useState("");
 
@@ -1046,7 +1134,7 @@ function NumberedModal({
         </div>
         <div className="modal-actions">
           <button className="btn btn-ghost" id={`cancel${idPrefix === "season" ? "Season" : "Episode"}Btn`} onClick={onCancel}>
-            Cancel
+            {t("common.cancel")}
           </button>
           <button
             className="btn btn-primary"

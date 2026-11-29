@@ -8,6 +8,7 @@
  * cast payload all index into it. Only the rendering is sliced, which is why
  * an episode is found by id and never by its position in the grid.
  */
+import { t } from "../../../lib/i18n";
 
 /** An episode as `GET /api/seasons/:id/episodes` serializes it. */
 export interface ApiEpisode {
@@ -87,7 +88,7 @@ export function episodeTitle(ep: Pick<EpisodeCard, "title" | "episodeNum">): str
 
 /** Per-episode facts, which can differ from the show's (a late dub, one SD episode). */
 export function episodeBadges(ep: Pick<EpisodeCard, "runtime" | "quality" | "dubIta" | "subIta">): string[] {
-  return [ep.runtime ? `${ep.runtime} min` : "", ep.quality || "", ep.dubIta ? "ITA" : "", ep.subIta ? "SUB ITA" : ""].filter(
+  return [ep.runtime ? t("meta.minutes", { n: ep.runtime }) : "", ep.quality || "", ep.dubIta ? "ITA" : "", ep.subIta ? "SUB ITA" : ""].filter(
     Boolean,
   );
 }
@@ -170,14 +171,14 @@ export function seasonTabs(seasons: readonly ApiSeason[], list: readonly Episode
   const counts = new Map<string, number>();
   for (const ep of list) counts.set(ep.seasonId, (counts.get(ep.seasonId) || 0) + 1);
   return [
-    { id: "all", label: "Tutti", count: list.length },
+    { id: "all", label: t("watch.ep.all"), count: list.length },
     ...seasons
       .filter((s) => counts.get(s.id))
       .map((s) => ({
         id: s.id,
         // Range-tab sources already label these "1-120"; real seasons
         // usually have no name at all.
-        label: s.title || (s.number ? `Stagione ${s.number}` : "Episodi"),
+        label: s.title || (s.number ? t("watch.ep.season", { n: s.number }) : t("watch.ep.episodes")),
         count: counts.get(s.id) || 0,
       })),
   ];

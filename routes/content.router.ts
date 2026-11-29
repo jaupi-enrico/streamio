@@ -1,3 +1,4 @@
+import { recordCastProxyRetry } from "../services/metrics.service.js";
 import { Router } from "express";
 import type { Request } from "express";
 import { Readable } from "node:stream";
@@ -739,10 +740,12 @@ export function createContentRouter(
                 try {
                     const result = await fetchOnce(range);
                     if (result.response.status < 500 || last) return result;
+                    recordCastProxyRetry("upstream-5xx");
                     console.warn("[CAST-PROXY] upstream", result.response.status, "retrying", logSafeUrl(result.url));
                     await result.response.arrayBuffer().catch(() => {});
                 } catch (err) {
                     if (clientGone || last || !isTransientUpstreamError(err)) throw err;
+                    recordCastProxyRetry((err as any)?.name === "AbortError" ? "timeout" : "failed");
                     console.warn(
                         "[CAST-PROXY] upstream",
                         (err as any)?.name === "AbortError" ? "timeout" : "failed",
@@ -810,6 +813,7 @@ export function createContentRouter(
                         text = await upstream.text();
                     } catch (err) {
                         if (clientGone || attempt >= UPSTREAM_ATTEMPTS) throw err;
+                        recordCastProxyRetry("manifest");
                         console.warn("[CAST-PROXY] manifest body failed, retrying", logSafeUrl(target));
                         ({ response: upstream, url: servedFrom } = await fetchWithRetry(range));
                         if (!upstream.ok) {

@@ -11,12 +11,14 @@ import { useEffect, useRef, useState, type FormEvent, type JSX } from "react";
 import { AppLink } from "../../components/layout/AppLink";
 import { Spinner } from "../../components/ui/Spinner";
 import { api, apiFetch } from "../../lib/auth";
+import { useT } from "../../lib/i18n";
 import { AuthShell, StatusBadge } from "../auth-pages/AuthShell";
 import { normalizeUserCode } from "./device-code";
 
 type Panel = "loading" | "form" | "success";
 
 export default function TvPage(): JSX.Element {
+  const { t } = useT();
   const [panel, setPanel] = useState<Panel>("loading");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +37,7 @@ export default function TvPage(): JSX.Element {
         await apiFetch("/api/account/me");
       } catch {
         if (cancelled) return;
-        setError("Could not reach the server. Check your connection and reload.");
+        setError(t("auth.offline"));
         setPanel("form");
         return;
       }
@@ -76,7 +78,7 @@ export default function TvPage(): JSX.Element {
       setLabel(data.label || null);
       setPanel("success");
     } catch (err) {
-      setError((err instanceof Error && err.message) || "Could not sign in that TV.");
+      setError((err instanceof Error && err.message) || t("tv.err.failed"));
       setPanel("form");
     } finally {
       setBusy(false);
@@ -87,25 +89,25 @@ export default function TvPage(): JSX.Element {
     e.preventDefault();
     const normalized = normalizeUserCode(code);
     if (normalized.length < 9) {
-      setError("That code looks incomplete. It has eight characters.");
+      setError(t("tv.err.incomplete"));
       return;
     }
     void claim(normalized);
   }
 
   return (
-    <AuthShell title="Sign in a TV - Streamio">
+    <AuthShell title={t("tv.tabTitle")}>
       <div className={`panel${panel === "loading" ? " active" : ""}`} id="panelLoading">
-        <h1 className="auth-heading">Sign in a TV</h1>
+        <h1 className="auth-heading">{t("tv.heading")}</h1>
         <div className="verifying">
           <Spinner />
-          <p>Checking your session…</p>
+          <p>{t("tv.checking")}</p>
         </div>
       </div>
 
       <div className={`panel${panel === "form" ? " active" : ""}`} id="panelForm">
-        <h1 className="auth-heading">Sign in a TV</h1>
-        <p className="auth-sub">Enter the code shown on your television.</p>
+        <h1 className="auth-heading">{t("tv.heading")}</h1>
+        <p className="auth-sub">{t("tv.sub")}</p>
 
         <div className={`error-msg${error ? " show" : ""}`} id="formError">
           {error}
@@ -114,7 +116,7 @@ export default function TvPage(): JSX.Element {
         <form id="codeForm" onSubmit={onSubmit}>
           <div className="field">
             <label className="field-label" htmlFor="userCode">
-              Code from your TV
+              {t("tv.codeLabel")}
             </label>
             <input
               ref={input}
@@ -131,36 +133,29 @@ export default function TvPage(): JSX.Element {
             />
           </div>
           <button className="btn-submit" type="submit" id="codeSubmit" disabled={busy}>
-            {busy ? <Spinner /> : "Sign in my TV"}
+            {busy ? <Spinner /> : t("tv.submit")}
           </button>
         </form>
 
         {/* The standing risk of any device flow: someone reads you a code and
             you hand them your account. This is the only place to catch it. */}
         <p className="hint">
-          Only continue if you are looking at this code on your own TV. Never enter a code someone sent you or read out
-          to you — it signs <strong>their</strong> device into <strong>your</strong> account.
+          {t("tv.warning")}
         </p>
 
         <div className="auth-footer">
-          <AppLink to="/account">← Back to your account</AppLink>
+          <AppLink to="/account">{t("tv.backToAccount")}</AppLink>
         </div>
       </div>
 
       <div className={`panel panel-centered${panel === "success" ? " active" : ""}`} id="panelSuccess">
         <StatusBadge />
-        <h1 className="auth-heading">Your TV is signed in</h1>
+        <h1 className="auth-heading">{t("tv.signedIn")}</h1>
         <p className="auth-sub" id="successSub">
-          {label ? (
-            <>
-              <strong>{label}</strong> is now signed in. You can put the remote down — it will continue on its own.
-            </>
-          ) : (
-            "You can put the remote down — the TV will continue on its own."
-          )}
+          {label ? t("tv.signedInNamed", { label }) : t("tv.signedInSub")}
         </p>
         <AppLink className="btn-submit" to="/">
-          Back to Streamio
+          {t("tv.backToStreamio")}
         </AppLink>
       </div>
     </AuthShell>
