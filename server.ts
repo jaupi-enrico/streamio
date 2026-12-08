@@ -314,6 +314,13 @@ export class WebServer {
     const settingsService = new SettingsService(this.db);
     const disabled = await settingsService.getDisabledProviders();
     this.platformHandler.applyDisabledProviders(Object.keys(disabled));
+    await this.platformHandler.fallback.load();
+    // Keep names saved for every library title of every working source, so a
+    // block that comes later finds them already there. Quiet and best-effort.
+    const sweep = () =>
+      void this.platformHandler.fallback.sweepAll(this.platformHandler.getAdminProviderCatalog().map((p) => p.name));
+    setTimeout(sweep, 60_000).unref();
+    setInterval(sweep, 6 * 60 * 60 * 1000).unref();
 
     // DB-backed background work — started here rather than in the
     // constructor, so migrations have already run by this point.

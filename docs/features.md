@@ -338,6 +338,24 @@ both email sign-ups and a first-time Google/Discord sign-in (the code rides thro
   to show these.
 - Codes are stored as typed (the admin sees them again to copy links); the table is admin-only.
 
+## Backup providers
+
+If a source gets blocked, disable it in **Admin → Providers** and pick a **Backup provider** for
+it. While it is disabled, anything saved under it — watchlist, favourites, history, shared links —
+is found by name on the backup and plays from there, with the backup's metadata. Nothing is
+rewritten, so re-enabling the source brings the original back.
+
+- Matching is by title (and original title), release year and series-vs-film; an IMDb id is
+  decisive when both sides have one. A title with no confident match shows as unavailable, as before.
+- Library entries only store ids, so the server saves each title's **name**. It does that
+  automatically for working sources (on every details fetch and a periodic sweep). For a source
+  that is **already blocked**, press **Capture names now** next to its backup: the server reads
+  every saved title's name from the source itself, even while it's disabled, without re-enabling
+  it for anyone. Titles the source can't answer for are counted as unreachable and stay unavailable.
+- A backup must have the same 18+ classification as its source, and the 18+ preference is checked
+  against the backup. The status line under each backup shows how many titles matched.
+- Watch progress recorded under the blocked source isn't carried to the backup.
+
 ## Metrics and audit log
 
 - **Metrics.** With `METRICS_TOKEN` set, `GET /internal/metrics` serves Prometheus text: request

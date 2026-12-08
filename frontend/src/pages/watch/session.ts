@@ -53,6 +53,9 @@ import { t } from "../../lib/i18n";
 /** The show as `GET /api/shows/:id` serializes it — the fields this page reads. */
 export interface WatchShow {
   id?: string;
+  /** Present when the requested source is blocked and this title comes from its backup. */
+  provider?: string;
+  fallback?: { fromProvider: string; fromShowId: string };
   title?: string | null;
   overview?: string | null;
   poster?: string | null;
@@ -515,12 +518,22 @@ export class WatchSession {
       const show = data.data;
       this.set({ show, heading: show.title || t("watch.msg.untitled") });
 
+      // The requested source is blocked and this is its backup's copy of the
+      // title: everything from here — episodes, servers, progress, casting,
+      // rooms — has to address the backup's provider and ids.
+      let playId = showId;
+      if (show.fallback && show.provider && show.id) {
+        setSelectedProvider(show.provider);
+        this.set({ showId: show.id });
+        playId = show.id;
+      }
+
       if (show.seasons && show.seasons.length > 0) {
         await this.renderEpisodes();
       } else {
         this.set({ episodesSection: false });
         this.showPlayerMessage(t("watch.msg.pickServer"));
-        await this.loadServersForId(showId, "movie");
+        await this.loadServersForId(playId, "movie");
         if (this.snap.servers.length) await this.playServerAt(0, true);
       }
     } catch (err) {

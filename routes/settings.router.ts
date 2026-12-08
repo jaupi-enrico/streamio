@@ -1,3 +1,4 @@
+import { FallbackConfigError } from "../services/provider-fallback.service.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -266,7 +267,12 @@ export function createSettingsRouter(
   // app_settings for it to survive a restart.
 
   router.get("/providers", async (_req: Request, res: Response) => {
-    res.json(platformHandler.getAdminProviderCatalog());
+    const backups = platformHandler.fallback.configured();
+    res.json(
+      platformHandler
+        .getAdminProviderCatalog()
+        .map((p) => ({ ...p, backup: backups[p.name] ?? null })),
+    );
   });
 
   router.put("/providers/:slug", async (req: Request, res: Response) => {
@@ -279,6 +285,57 @@ export function createSettingsRouter(
     await service.setProviderDisabled(slug, disabled, req.user!.email);
     platformHandler.setProviderDisabled(slug, disabled);
     res.json({ slug, disabled });
+  });
+
+  // Backup provider: while `:slug` is disabled, its titles are served from
+  // the backup, found by name (services/provider-fallback.service.ts).
+  router.put("/providers/:slug/backup", async (req: Request, res: Response) => {
+    const slug = Array.isArray(req.params.slug) ? req.params.slug[0]! : req.params.slug!;
+    const raw = req.body?.backup;
+    if (raw !== null && raw !== undefined && typeof raw !== "string") {
+      res.status(400).json({ error: "backup must be a provider slug or null" });
+      return;
+    }
+    const backup = typeof raw === "string" && raw.trim() ? raw.trim() : null;
+    try {
+      await platformHandler.fallback.set(slug, backup);
+    } catch (err) {
+      if (err instanceof FallbackConfigError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      throw err;
+    }
+    // Remember the library's titles while the source may still answer; the
+    // admin doesn't wait on it.
+    if (backup) platformHandler.fallback.startCapture(slug);
+    res.json({ slug, backup });
+  });
+
+  // Reads the name of every library title of this source from the source
+  // itself — even while it is disabled — so a backup can search by name.
+  router.post("/providers/:slug/capture-titles", async (req: Request, res: Response) => {
+    const slug = Array.isArray(req.params.slug) ? req.params.slug[0]! : req.params.slug!;
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    const started = platformHandler.fallback.startCapture(slug);
+    res.status(started ? 202 : 200).json({ slug, started, capture: platformHandler.fallback.captureState(slug) });
+  });
+
+  router.get("/providers/:slug/backup/status", async (req: Request, res: Response) => {
+    const slug = Array.isArray(req.params.slug) ? req.params.slug[0]! : req.params.slug!;
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    res.json({
+      slug,
+      backup: platformHandler.fallback.configuredBackup(slug),
+      active: platformHandler.fallback.backupFor(slug) !== null,
+      ...(await platformHandler.fallback.status(slug)),
+    });
   });
 
   router.post("/providers/:slug/clear-cache", async (req: Request, res: Response) => {

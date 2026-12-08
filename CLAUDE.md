@@ -45,6 +45,8 @@ Run from repo root (`web/`) unless noted.
   guarded axios client, through a redirect, or through a DNS-rebinding host. Same shape of failure
   as `test:device-login` — a range (or a hop) that quietly fails open logs nothing.
 
+- `npm run test:fallback` — backup-provider matcher and service rules (`tests/fallback.test.mjs`),
+  against in-memory fakes; no database needed.
 - `npm run test:transcode` — real-ffmpeg test of the HLS package: two audio renditions with real
   labels, extracted + sidecar subtitles (and the `X-TIMESTAMP-MAP` that keeps them in time), seek
   thumbnails with no black cells, queue cancel/prioritize/dedupe, boot recovery. Needs ffmpeg on PATH;
@@ -109,9 +111,15 @@ and is recorded in `update_history`. See `updater/README.md`.
 
 ### Docker
 
-`docker-compose.yml`: `streamio` (this app), `db` (Postgres 18), `redis`. Dockerfile
-runs `npm ci && npm run build`, starts `dist/index.js` on 8080, `GIT_SHA`/`BUILD_TIME` baked in
-as build args. `db` has **no** `docker-entrypoint-initdb.d` mount — the app migrates itself at boot.
+`docker-compose.yml`: `streamio` (this app), `db` (Postgres 18), `redis`. Dockerfile is
+**multi-stage**: a `build` stage runs `npm ci && npm run build`, a `deps` stage installs
+production-only `node_modules`, and the runtime image gets just `package.json`, those modules,
+`dist/` and `database/migrations/` (+ ffmpeg) — everything read at runtime resolves from `cwd`
+(`migrator.ts`, `version.ts`, `frontend-app.ts`), so anything else added to that list must be
+`COPY`'d explicitly. A build-only package belongs in `devDependencies` (`hls.js` is bundled by
+vite, so it is one); `playwright` stays a runtime dependency because a `custom/` extractor imports
+it. `.dockerignore` uses `**/node_modules` — a bare `node_modules` only matches the root.
+Starts `dist/index.js` on 8080, `GIT_SHA`/`BUILD_TIME` baked in as build args. `db` has **no** `docker-entrypoint-initdb.d` mount — the app migrates itself at boot.
 
 ## Architecture
 
@@ -272,6 +280,40 @@ key/TTL in `WebPlatformHandler` only if you added an endpoint; the existing TTLs
 not per-provider. **A new language on an existing source is a new variant in that descriptor, not
 a new class and not a new file.** Nothing changes in `app/` either way — it reads
 `GET /api/providers`.
+
+### Backup providers (`services/provider-fallback.service.ts`)
+
+An admin can name a **backup** for any source (Admin → Providers). While the source is
+**disabled**, a title saved under it is looked up by name on the backup and served instead — so
+a blocked source doesn't make every watchlist/favourite/history row vanish. Only an admin
+disable triggers it; there is no runtime failure detection.
+
+- **Rows are never rewritten.** Library rows stay `{provider, show_id}` under the original
+  source; `GET /api/shows/:id?provider=<blocked>` resolves on the fly, so re-enabling the source
+  restores everything exactly.
+- **The payload is the backup's own** — `provider` and every id are the backup's, so seasons →
+  episodes → servers → video work under it unchanged. `fallback: {fromProvider, fromShowId}`
+  names what was requested; clients keep watchlist/favourite/rating actions on *that* row
+  (`DetailsPage`) and switch playback to `show.provider`/`show.id` (`watch/session.ts`).
+- **Library rows hold only ids, so names are captured.** Every real (cache-miss) `getShowDetails`
+  leaves a row in `provider_title_snapshots`; `sweepAll` (boot + every 6 h) fills in any library
+  title of an *enabled* source that has none; and **`capture`** (admin button / on picking a backup,
+  `POST /api/settings/providers/:slug/capture-titles`) reads each missing title **from the source
+  itself even while it is disabled** — `Core.getShowDetails(..., {allowDisabled: true})` via
+  `WebPlatformHandler.captureShow`. That bypass is internal-only (no HTTP route passes it, nothing
+  is cached, the persisted `disabled_providers` flag is never touched), which is why the source is
+  never actually "enabled for a split second". A title still without a name stays unavailable.
+- **Matching** (`services/title-match.ts`, pure): kind (series vs film) must agree, a shared
+  IMDb id wins outright and a differing one disqualifies, else bigram similarity over
+  title/original title ± release year, threshold 0.8. Results — including "no match" (retried
+  after 10 min) — are stored in `provider_title_map`.
+- **The 18+ gate is the backup's.** `gateFor(req, resolved.provider)` runs on the substituted
+  title, and `FallbackService.set` refuses a backup whose 18+ classification differs from the
+  source's. `backupFor` is one hop: a disabled backup never chains onward.
+- Setting lives in `app_settings` `provider_fallbacks` (`SettingsService`), loaded in
+  `WebServer.start()`; `PUT /api/settings/providers/:slug/backup`, `GET …/backup/status`.
+- **Not carried over:** watch *progress* recorded under the blocked source's episode ids — the
+  backup's episodes have different ids, so a rewatch starts fresh under the backup.
 
 ### Genres
 

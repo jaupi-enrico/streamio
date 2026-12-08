@@ -50,6 +50,8 @@ interface SeasonLite {
 /** The show as `GET /api/shows/:id` serializes it — the fields read here. */
 interface Show extends Omit<ListItem, "seasons"> {
   provider?: string;
+  /** Set when a blocked source's title is being served from its backup. */
+  fallback?: { fromProvider: string; fromShowId: string };
   trailer?: string | null;
   directors?: Person[];
   cast?: Person[];
@@ -75,6 +77,9 @@ function Badges({ s }: { s: Show }): JSX.Element {
   return (
     <div className="badge-row">
       {s.providerName && <span className="badge badge-red">{providerLabel(s.providerName)}</span>}
+      {s.fallback && s.provider && (
+        <span className="badge badge-outline">{t("details.servedFrom", { provider: providerLabel(s.provider) })}</span>
+      )}
       {s.rating ? (
         <span className="badge badge-rating">
           ★ {String(s.rating)}
@@ -448,7 +453,10 @@ async function loadLibraryState(provider: string, showId: string): Promise<Libra
 function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Element {
   const queryClient = useQueryClient();
   const openShare = useShareModal();
-  const provider = show.provider || getSelectedProvider();
+  const playProvider = show.provider || getSelectedProvider();
+  // Served from a backup: playback uses the backup's provider and ids, but the
+  // watchlist/favourite/rating belong to the row the user actually saved.
+  const provider = show.fallback?.fromProvider ?? playProvider;
   const signedIn = Boolean(getAccessToken());
   const libKey = ["library-state", provider, showId];
   const library = useQuery({
@@ -515,10 +523,10 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
     try {
       const room = await api<{ code: string }>("/api/rooms", {
         method: "POST",
-        body: { provider, show_id: showId },
+        body: { provider: playProvider, show_id: show.id },
       });
-      const params = new URLSearchParams({ id: showId, room: room.code });
-      if (provider) params.set("provider", provider);
+      const params = new URLSearchParams({ id: show.id, room: room.code });
+      if (playProvider) params.set("provider", playProvider);
       window.location.href = pageHref(`/watch?${params.toString()}`);
     } catch (err) {
       setPartyStarting(false);
@@ -537,7 +545,7 @@ function DetailsBody({ show, showId }: { show: Show; showId: string }): JSX.Elem
     ? { ...CTA_BTN, background: "rgba(245,197,24,0.15)", borderColor: "rgba(245,197,24,0.4)", color: "#f5c518" }
     : CTA_BTN;
 
-  const watchPath = `/watch?id=${encodeURIComponent(show.id)}&provider=${encodeURIComponent(provider)}`;
+  const watchPath = `/watch?id=${encodeURIComponent(show.id)}&provider=${encodeURIComponent(playProvider)}`;
 
   return (
     <>
