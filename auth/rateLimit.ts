@@ -19,7 +19,14 @@ interface RateLimitOptions {
 
 /**
  * Returns an Express middleware that rate-limits requests using Redis.
- * Uses a simple fixed-window counter stored as a Redis string with TTL.
+ *
+ * A true fixed window (`Redis.incrementWindow`): the budget resets
+ * `windowSeconds` after the window's first request. It used to rewrite the
+ * counter with a fresh TTL on every hit, so the window slid forward forever
+ * under steady traffic and `max` became a lifetime budget for any caller that
+ * never paused a full window — a Chromecast streaming HLS through
+ * `/api/cast-proxy` hit 6000 about three hours in and got 429s on segments,
+ * which the receiver reports as a fatal error 301.
  */
 export function redisRateLimit(opts: RateLimitOptions) {
   const keyFn = opts.keyFn ?? ipKey;
@@ -31,29 +38,29 @@ export function redisRateLimit(opts: RateLimitOptions) {
     const key = `${opts.prefix}:${identifier}`;
 
     try {
-      const raw = await opts.redis.get<string>(key);
-
-      const current = raw ? Number(raw) : 0;
+      const { count, ttl } = await opts.redis.incrementWindow(key, opts.windowSeconds);
+      const retryAfter = Math.max(1, ttl);
 
       // block
-      if (current >= opts.max) {
-        res.setHeader("Retry-After", String(opts.windowSeconds));
+      if (count > opts.max) {
+        // Once per window, not per refused request: a 429 is otherwise
+        // invisible in the logs, and on the media proxy it surfaces only as an
+        // opaque player error on the client.
+        if (count === opts.max + 1) {
+          console.warn(`[RateLimit] ${opts.prefix} exhausted (${opts.max}/${opts.windowSeconds}s) for ${identifier}, resets in ${retryAfter}s`);
+        }
+        res.setHeader("Retry-After", String(retryAfter));
         res.status(429).json({
           error: "Too Many Requests",
-          message: `Rate limit exceeded. Try again in ${opts.windowSeconds} seconds.`,
+          message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
         });
         return;
       }
 
-      const newCount = current + 1;
-
-      // ALWAYS overwrite as plain string number
-      await opts.redis.set(key, String(newCount), opts.windowSeconds);
-
       res.setHeader("X-RateLimit-Limit", String(opts.max));
       res.setHeader(
         "X-RateLimit-Remaining",
-        String(Math.max(0, opts.max - newCount))
+        String(Math.max(0, opts.max - count))
       );
 
       next();

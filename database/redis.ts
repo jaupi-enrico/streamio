@@ -1,6 +1,22 @@
 // db/Redis.ts
 import { createClient, RedisClientType } from "redis";
 
+/** See `Redis.incrementWindow`. Plain EXPIRE (not EXPIRE NX) keeps it
+ *  working on Redis older than 7. */
+const INCREMENT_WINDOW_SCRIPT = `
+local count = redis.pcall('INCR', KEYS[1])
+if type(count) == 'table' and count.err then
+  redis.call('DEL', KEYS[1])
+  count = redis.call('INCR', KEYS[1])
+end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`;
+
 export class Redis {
   private client: RedisClientType;
   private connected: boolean = false;
@@ -58,6 +74,28 @@ export class Redis {
 
   async increment(key: string): Promise<number> {
     return this.client.incr(key);
+  }
+
+  /**
+   * Fixed-window counter: increments `key` and returns the new count plus the
+   * seconds left in its window. The expiry is set only when the window opens
+   * (or when the key somehow has none), never refreshed by later hits — so the
+   * count really does reset `ttlSeconds` after the first request, however
+   * steady the traffic. Refreshing it on every hit turns "N per window" into
+   * "N until the caller pauses for a whole window", which a viewer streaming
+   * HLS segments every few seconds never does.
+   *
+   * One script, so INCR and EXPIRE can't be split by a crash between them
+   * (a key left without a TTL would never reset). A key holding something INCR
+   * can't parse — a counter written by the old JSON-encoded `set` — is
+   * replaced by a fresh window rather than failing the request.
+   */
+  async incrementWindow(key: string, ttlSeconds: number): Promise<{ count: number; ttl: number }> {
+    const reply = (await this.client.eval(INCREMENT_WINDOW_SCRIPT, {
+      keys: [key],
+      arguments: [String(ttlSeconds)],
+    })) as [number, number];
+    return { count: Number(reply[0]), ttl: Number(reply[1]) };
   }
   async delete(key: string): Promise<void> {
     await this.client.del(key);

@@ -324,7 +324,11 @@ export function createContentRouter(
      * the common `allowed` path.
      */
     async function gate(req: Request) {
-        const provider = resolveProviderName(readProviderFromQuery(req.query));
+        return gateFor(req, resolveProviderName(readProviderFromQuery(req.query)));
+    }
+
+    /** `gate()` for a provider already chosen — the backup serving a blocked source's title. */
+    async function gateFor(req: Request, provider: string) {
         const openGates = await adultService.openGates(req.user?.sub);
         const familyGates = platformHandler.adultGatesFor(provider);
 
@@ -475,6 +479,40 @@ export function createContentRouter(
             const { provider, allowed, ctx } = await gate(req);
 
             const { showId } = req.params;
+
+            // A blocked source with a backup: serve the same title from the
+            // backup, found by name. The payload carries the *backup's* ids and
+            // provider, so seasons, episodes, servers and playback keep working
+            // under it; `fallback` names what was asked for, so a client can
+            // keep library actions on the row the user actually saved. The 18+
+            // gate is the backup's, not the blocked source's.
+            if (platformHandler.fallback.backupFor(provider)) {
+                const resolved = await platformHandler.fallback.resolveShow(provider, showId);
+                if (!resolved) {
+                    return res.status(404).json({
+                        error: "No match for this title on the backup provider",
+                        code: "NO_BACKUP_MATCH",
+                    });
+                }
+                const backupGate = await gateFor(req, resolved.provider);
+                const gated = backupGate.allowed
+                    ? null
+                    : blockedGate(resolved.show, await backupGate.ctx());
+                if (gated) {
+                    return res.status(403).json(adultDisabled(gated));
+                }
+                return res.json({
+                    data: {
+                        ...resolved.show,
+                        provider: resolved.provider,
+                        fallback: {
+                            fromProvider: resolved.from.provider,
+                            fromShowId: resolved.from.showId,
+                        },
+                    },
+                });
+            }
+
             const data = await platformHandler.getShowDetails(provider, showId);
 
             const gated = allowed ? null : blockedGate(data, await ctx());

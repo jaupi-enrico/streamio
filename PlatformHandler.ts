@@ -3,11 +3,14 @@ import { Database } from "./database/db.js";
 import { Redis } from "./database/redis.js";
 import type { Genre } from "./core/models/index.js";
 import { recordCacheResult } from "./services/metrics.service.js";
+import { ProviderFallbackService } from "./services/provider-fallback.service.js";
 
 export class WebPlatformHandler extends PlatformHandler {
   db: Database;
   redis: Redis;
   ready: boolean = false;
+  /** Backup sources for blocked providers; see `services/provider-fallback.service.ts`. */
+  readonly fallback: ProviderFallbackService;
 
   // TTLs in seconds
   private static readonly TTL = {
@@ -39,6 +42,7 @@ export class WebPlatformHandler extends PlatformHandler {
     this.db = db;
     this.redis = redis;
     this.ready = true;
+    this.fallback = new ProviderFallbackService(this);
   }
 
   async close() {
@@ -183,8 +187,38 @@ export class WebPlatformHandler extends PlatformHandler {
     this.ensureReady();
 
     const key = `show:${providerName}:${showId}`;
-    return this.withCache(key, WebPlatformHandler.TTL.SHOW_DETAILS, () =>
-      this.core.getShowDetails(providerName, showId)
+    return this.withCache(key, WebPlatformHandler.TTL.SHOW_DETAILS, async () => {
+      const show = await this.core.getShowDetails(providerName, showId);
+      // Only on a real fetch (a cache miss), not on every hit: this is what
+      // lets a backup find the title by name once its source is blocked.
+      if (show) void this.fallback.snapshot(providerName, show);
+      return show;
+    });
+  }
+
+  /**
+   * A fresh read of a title straight from its source, **even if that source is
+   * disabled** — no cache in or out. Internal only, for capturing the names of
+   * library titles before/while a source is blocked.
+   */
+  async captureShow(providerName: string, showId: string): Promise<any | null> {
+    this.ensureReady();
+    return this.core.getShowDetails(providerName, showId, { allowDisabled: true });
+  }
+
+  /** A cached show, stale or not, read without touching its source. */
+  async peekShow(providerName: string, showId: string): Promise<any | null> {
+    const cached = await this.redis.get<any>(`show:${providerName}:${showId}`).catch(() => null);
+    if (!cached) return null;
+    return typeof cached === "object" && "v" in cached && "exp" in cached ? cached.v : cached;
+  }
+
+  /** `search` for internal lookups: shares its cache, leaves `search_logs` alone. */
+  async searchQuiet(providerName: string, query: string): Promise<any[]> {
+    this.ensureReady();
+    const key = `search:${providerName}:${query}:1`;
+    return this.withCache(key, WebPlatformHandler.TTL.SEARCH, () =>
+      this.core.search(providerName, query, 1)
     );
   }
 

@@ -352,4 +352,27 @@ export class SettingsService {
     );
     return next;
   }
+
+  // ── Backup providers (app-wide) ────────────────────────────────
+  // slug -> backup slug, stored under app_settings key 'provider_fallbacks'.
+
+  async getProviderFallbacks(): Promise<Record<string, string>> {
+    const row = await this.db.one<{ value: any }>(
+      `SELECT value FROM app_settings WHERE key = 'provider_fallbacks'`,
+    );
+    return row?.value ?? {};
+  }
+
+  async setProviderFallback(slug: string, backup: string | null): Promise<Record<string, string>> {
+    const next = { ...(await this.getProviderFallbacks()) };
+    if (backup) next[slug] = backup;
+    else delete next[slug];
+    await this.db.query(
+      `INSERT INTO app_settings (key, value)
+       VALUES ('provider_fallbacks', $1)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify(next)],
+    );
+    return next;
+  }
 }

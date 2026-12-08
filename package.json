@@ -25,6 +25,7 @@
     "test:invites": "npm run build && node tests/invites.test.mjs && node tests/registration.test.mjs",
     "test:observability": "npm run build && node tests/observability.test.mjs",
     "test:device-login": "npm run build && node tests/device-login.test.mjs",
+    "test:fallback": "npm run build && node tests/fallback.test.mjs",
     "test:ssrf": "npm run build && node tests/ssrf.test.mjs",
     "test:og": "npm run build && node tests/og-meta.test.mjs",
     "typecheck:frontend": "tsc -p frontend && tsc -p frontend/tsconfig.node.json",
@@ -54,7 +55,9 @@
     "@types/nodemailer": "^8.0.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^6.1.1",
+    "hls.js": "^1.6.16",
     "nodemon": "^3.1.14",
     "postcss": "^8.5.28",
     "react": "^19.3.0",
@@ -67,7 +70,6 @@
     "vitest": "^5.0.1"
   },
   "dependencies": {
-    "@types/ws": "^8.18.1",
     "axios": "^1.18.1",
     "axios-cookiejar-support": "^6.0.5",
     "bcrypt": "^6.0.0",
@@ -75,7 +77,6 @@
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "hls.js": "^1.6.16",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.3.0",
     "node-fetch": "^3.3.2",

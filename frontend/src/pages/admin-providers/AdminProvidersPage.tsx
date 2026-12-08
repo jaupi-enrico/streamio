@@ -17,8 +17,25 @@ import { useT } from "../../lib/i18n";
 import { getLanguageLabel, groupFamilies } from "../../lib/provider-names";
 import type { ProviderInfo } from "../../lib/types";
 import "../account/account.css";
+import "../account/providers-admin.css";
 
-type AdminProvider = ProviderInfo & { disabled?: boolean };
+type AdminProvider = ProviderInfo & { disabled?: boolean; backup?: string | null };
+
+interface CaptureState {
+  running: boolean;
+  total: number;
+  done: number;
+  captured: number;
+  failed: number;
+}
+
+interface BackupStatus {
+  matched: number;
+  unmatched: number;
+  snapshots: number;
+  missing: number;
+  capture: CaptureState | null;
+}
 
 function Empty({ icon, title, children }: { icon: JSX.Element; title: string; children: React.ReactNode }): JSX.Element {
   return (
@@ -26,6 +43,86 @@ function Empty({ icon, title, children }: { icon: JSX.Element; title: string; ch
       <div className="empty-icon">{icon}</div>
       <h3>{title}</h3>
       <p>{children}</p>
+    </div>
+  );
+}
+
+/** Backup-provider picker for one source, with how its library is faring on the backup. */
+function BackupControl({
+  provider,
+  candidates,
+  onChange,
+}: {
+  provider: AdminProvider;
+  candidates: AdminProvider[];
+  onChange: (slug: string, backup: string | null) => void;
+}): JSX.Element {
+  const { t } = useT();
+  const status = useQuery<BackupStatus>({
+    queryKey: ["admin-provider-backup", provider.name, provider.backup ?? null],
+    queryFn: () => api<BackupStatus>(`/api/settings/providers/${provider.name}/backup/status`),
+    retry: false,
+    // Follow a running capture until it finishes.
+    refetchInterval: (q) => (q.state.data?.capture?.running ? 2000 : false),
+  });
+  const queryClient = useQueryClient();
+  async function capture() {
+    await api(`/api/settings/providers/${provider.name}/capture-titles`, { method: "POST" });
+    await queryClient.invalidateQueries({ queryKey: ["admin-provider-backup", provider.name] });
+  }
+  const cap = status.data?.capture ?? null;
+  // Same 18+ classification only — the server enforces it too; this keeps the list honest.
+  const options = candidates.filter(
+    (c) => c.name !== provider.name && Boolean(c.adult) === Boolean(provider.adult) && (!c.disabled || c.name === provider.backup),
+  );
+  const d = status.data;
+  const pct = cap?.running && cap.total ? Math.round((cap.done / cap.total) * 100) : 0;
+  return (
+    <div className="pv-backup">
+      <div className="pv-backup-row">
+        <label htmlFor={`backup-${provider.name}`}>{t("adminProviders.backup")}</label>
+        <select
+          id={`backup-${provider.name}`}
+          data-backup-slug={provider.name}
+          value={provider.backup ?? ""}
+          onChange={(e) => onChange(provider.name, e.target.value || null)}
+        >
+          <option value="">{t("adminProviders.backupNone")}</option>
+          {options.map((o) => (
+            <option key={o.name} value={o.name}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {!provider.backup || !d ? <div className="pv-help">{t("adminProviders.backupHelp")}</div> : null}
+      {provider.backup && d ? (
+        <>
+          <div className="pv-stats">
+            <span className="pv-stat"><b>{d.matched}</b> matched</span>
+            <span className={`pv-stat${d.unmatched ? " warn" : ""}`}><b>{d.unmatched}</b> not found</span>
+            <span className="pv-stat"><b>{d.snapshots}</b> remembered</span>
+          </div>
+          <div className="pv-help">
+            {cap?.running
+              ? t("adminProviders.captureRunning", { done: cap.done, total: cap.total, failed: cap.failed })
+              : d.missing > 0
+                ? t("adminProviders.captureMissing", { count: d.missing })
+                : cap
+                  ? t("adminProviders.captureDone", { captured: cap.captured, total: cap.total, failed: cap.failed })
+                  : t("adminProviders.captureNone")}
+          </div>
+          {cap?.running ? (
+            <div className="pv-bar"><i style={{ width: `${pct}%` }} /></div>
+          ) : null}
+          <div className="pv-capture">
+            <button className="btn btn-secondary btn-sm" data-capture-slug={provider.name} disabled={cap?.running} onClick={() => void capture()}>
+              {t("adminProviders.captureNow")}
+            </button>
+            <span className="pv-help">{t("adminProviders.captureHelp")}</span>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -56,6 +153,18 @@ export default function AdminProvidersPage(): JSX.Element {
         (list ?? []).map((p) => (p.name === slug ? { ...p, disabled } : p)),
       );
       show(t(disabled ? "adminProviders.disabled" : "adminProviders.enabled", { slug }));
+    } catch (err) {
+      show(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  async function setBackup(slug: string, backup: string | null) {
+    try {
+      await api(`/api/settings/providers/${slug}/backup`, { method: "PUT", body: { backup } });
+      queryClient.setQueryData<AdminProvider[]>(["admin-providers"], (list) =>
+        (list ?? []).map((p) => (p.name === slug ? { ...p, backup } : p)),
+      );
+      show(backup ? t("adminProviders.backupSet", { slug, backup }) : t("adminProviders.backupCleared", { slug }));
     } catch (err) {
       show(err instanceof Error ? err.message : String(err), "error");
     }
@@ -104,42 +213,50 @@ export default function AdminProvidersPage(): JSX.Element {
     const bySlug = new Map(list.map((p) => [p.name, p]));
     content = (
       <>
+        <div className="pv-summary">
+          <span className="pv-chip"><b>{list.length - list.filter((p) => p.disabled).length}</b>{t("adminProviders.statusEnabled")}</span>
+          <span className="pv-chip"><b>{list.filter((p) => p.disabled).length}</b>{t("adminProviders.statusDisabled")}</span>
+        </div>
         {families.map((family) => (
-          <div className="card" key={family.id}>
-            <div className="card-title">{family.displayName}</div>
-            <div className="section-sub" style={{ marginBottom: 12 }}>
-              {family.description}
+          <section className="pv-family" key={family.id}>
+            <div className="pv-family-head">
+              <div className="pv-family-name">{family.displayName}</div>
+              <div className="pv-family-desc">{family.description}</div>
             </div>
-            <div className="pref-grid">
-              {family.languages.map((lang) => {
-                const disabled = bySlug.get(lang.slug)?.disabled === true;
-                return (
-                  <div className="pref-row" key={lang.slug}>
-                    <div className="pref-info">
-                      <div className="pref-key">{lang.label || getLanguageLabel(lang.code)}</div>
-                      <div className="pref-desc">{lang.slug}</div>
+            {family.languages.map((lang) => {
+              const self = bySlug.get(lang.slug);
+              const disabled = self?.disabled === true;
+              return (
+                <div className={`pv-variant${disabled ? " is-off" : ""}`} key={lang.slug}>
+                  <div className="pv-top">
+                    <div className="pv-id">
+                      <div className="pv-lang">
+                        {lang.label || getLanguageLabel(lang.code)}
+                        <span className="pv-pill">{disabled ? t("adminProviders.statusDisabled") : t("adminProviders.statusEnabled")}</span>
+                      </div>
+                      <div className="pv-slug">{lang.slug}</div>
                     </div>
-                    <div className="pref-actions">
-                      <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                        <input
-                          type="checkbox"
-                          data-toggle-slug={lang.slug}
-                          checked={!disabled}
-                          onChange={(e) => void toggle(lang.slug, !e.target.checked)}
-                        />
-                        <span data-toggle-label={lang.slug} style={{ fontSize: "0.85rem" }}>
-                          {disabled ? t("adminProviders.statusDisabled") : t("adminProviders.statusEnabled")}
-                        </span>
-                      </label>
-                      <button className="btn btn-ghost btn-sm" data-clear-cache={lang.slug} onClick={() => void clearCache(lang.slug)}>
-                        {t("adminProviders.clearCache")}
-                      </button>
-                    </div>
+                    <label className="pv-switch">
+                      <input
+                        type="checkbox"
+                        data-toggle-slug={lang.slug}
+                        checked={!disabled}
+                        onChange={(e) => void toggle(lang.slug, !e.target.checked)}
+                      />
+                      <span className="pv-track" />
+                      <span data-toggle-label={lang.slug}>
+                        {disabled ? t("adminProviders.statusDisabled") : t("adminProviders.statusEnabled")}
+                      </span>
+                    </label>
+                    <button className="btn btn-ghost btn-sm" data-clear-cache={lang.slug} onClick={() => void clearCache(lang.slug)}>
+                      {t("adminProviders.clearCache")}
+                    </button>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  {self ? <BackupControl provider={self} candidates={list} onChange={(slug, backup) => void setBackup(slug, backup)} /> : null}
+                </div>
+              );
+            })}
+          </section>
         ))}
       </>
     );
@@ -149,7 +266,7 @@ export default function AdminProvidersPage(): JSX.Element {
     <>
       <TopNav signOut />
 
-      <div className="page-body page-body-offset">
+      <div className="page-body page-body-offset pv-wrap">
         <div className="section-head">
           <div>
             <div className="section-title">{t("adminProviders.title")}</div>
@@ -164,17 +281,17 @@ export default function AdminProvidersPage(): JSX.Element {
           </div>
         </div>
 
-        <div className="card">
-          <div className="card-title">{t("adminProviders.library")}</div>
-          <div className="section-sub" style={{ marginBottom: 12 }}>
-            {t("adminProviders.libraryBody")}
-          </div>
-          <div className="form-actions">
+        <section className="pv-family">
+          <div className="pv-library">
+            <div>
+              <div className="pv-family-name">{t("adminProviders.library")}</div>
+              <div className="pv-family-desc">{t("adminProviders.libraryBody")}</div>
+            </div>
             <AppLink className="btn btn-secondary btn-sm" to="/admin/local-provider">
               {t("adminProviders.manageLibrary")}
             </AppLink>
           </div>
-        </div>
+        </section>
 
         <div id="providersContent">{content}</div>
       </div>

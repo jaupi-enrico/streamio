@@ -269,13 +269,13 @@ export class Core {
    * default provider is rejected the same way a disabled named one is,
    * rather than silently serving anyway.
    */
-  private getProvider(name: string): Provider {
+  private getProvider(name: string, allowDisabled = false): Provider {
     const slug = name || this.getDefaultProviderName();
     const entry = this.bySlug.get(slug);
     if (!entry) {
       throw new UnknownProviderError(name);
     }
-    if (entry.variant.disabled) {
+    if (entry.variant.disabled && !allowDisabled) {
       throw new ProviderDisabledError(slug);
     }
     return entry.variant.instance;
@@ -433,11 +433,17 @@ export class Core {
     );
   }
 
+  /**
+   * `allowDisabled` is for internal title capture only (see
+   * `ProviderFallbackService.capture`): reading what a blocked source calls a
+   * title, once, without lifting the block for anyone. No HTTP route passes it.
+   */
   async getShowDetails(
     providerName: string,
     showId: string,
+    opts: { allowDisabled?: boolean } = {},
   ): Promise<TvShow | Movie | null> {
-    const provider = this.getProvider(providerName) as any;
+    const provider = this.getProvider(providerName, opts.allowDisabled === true) as any;
 
     // The two probes are a guess about which kind of thing this id is, so
     // neither one throwing is conclusive on its own. A films-only source
