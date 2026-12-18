@@ -871,7 +871,7 @@ export class AccountService {
   // button as completed/in-progress without one request per episode.
   async getWatchProgressForShow(userId: string, provider: string, showId: string) {
     const result = await this.db.query(
-      `SELECT episode_id, progress_seconds, completed, duration_seconds
+      `SELECT episode_id, episode_label, progress_seconds, completed, duration_seconds, watched_at
        FROM watch_history
        WHERE user_id = $1 AND provider = $2 AND show_id = $3 AND episode_id IS NOT NULL`,
       [userId, provider, showId]

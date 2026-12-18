@@ -5,6 +5,7 @@ import {
   episodeStateClass,
   episodeTitle,
   initialCompact,
+  overlayProgress,
   seasonTabs,
   toEpisodeCard,
   viewRevealing,
@@ -64,6 +65,47 @@ const season = { id: "s1", number: 1 };
 const ep = (n: number, extra: Partial<EpisodeCard> = {}): EpisodeCard => ({
   ...toEpisodeCard({ id: `e${n}`, number: n, title: `Title ${n}` }, season),
   ...extra,
+});
+
+describe("overlayProgress", () => {
+  const eps = [
+    { id: "b1", seasonNum: 1, episodeNum: 1 },
+    { id: "b2", seasonNum: 1, episodeNum: 2 },
+  ];
+  const row = (label: string | null, completed = true) => ({
+    episode_id: "old-" + label,
+    episode_label: label,
+    completed,
+    progress_seconds: 50,
+    duration_seconds: 100,
+  });
+
+  it("maps source rows onto backup ids by S{n}E{m}", () => {
+    const map = new Map<string, ProgressEntry>();
+    expect(overlayProgress(map, [row("S1E2")], eps)).toBe(1);
+    expect(map.get("b2")).toMatchObject({ episode_id: "b2", completed: true, progress_seconds: 50 });
+  });
+
+  it("skips unlabelled and unmatched rows, and keeps the own entry without timestamps", () => {
+    const own: ProgressEntry = { episode_id: "b1", completed: false, progress_seconds: 9, duration_seconds: 10 };
+    const map = new Map<string, ProgressEntry>([["b1", own]]);
+    expect(overlayProgress(map, [row(null), row("S9E9"), row("s1e1")], eps)).toBe(0);
+    expect(map.get("b1")).toBe(own);
+  });
+
+  it("the more recently watched side wins", () => {
+    const own: ProgressEntry = {
+      episode_id: "b1", completed: false, progress_seconds: 9, duration_seconds: 10, watched_at: "2026-01-02T00:00:00Z",
+    };
+    const older = { ...row("S1E1"), watched_at: "2026-01-01T00:00:00Z" };
+    const newer = { ...row("S1E1"), watched_at: "2026-01-03T00:00:00Z" };
+    const keep = new Map<string, ProgressEntry>([["b1", own]]);
+    expect(overlayProgress(keep, [older], eps)).toBe(0);
+    expect(keep.get("b1")).toBe(own);
+    const swap = new Map<string, ProgressEntry>([["b1", own]]);
+    expect(overlayProgress(swap, [newer], eps)).toBe(1);
+    expect(swap.get("b1")).toMatchObject({ progress_seconds: 50, completed: true });
+  });
 });
 
 describe("episodes", () => {

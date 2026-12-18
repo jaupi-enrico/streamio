@@ -17,6 +17,7 @@ import type { Database } from "../database/db.js";
 import { SettingsService } from "./settings.service.js";
 import {
   bestMatch,
+  scoreCandidate,
   type CandidateTitle,
   type TitleKind,
   type WantedTitle,
@@ -65,6 +66,32 @@ export interface FallbackResult {
 
 /** An unmatched title is searched again after this long (a backup's catalogue changes). */
 const NEGATIVE_TTL_MS = 10 * 60 * 1000;
+
+/** An automatic match scoring below this is worth a human look. */
+const WEAK_SCORE = 0.95;
+const ISSUES_PAGE_SIZE = 25;
+
+export type IssueFilter = "unmatched" | "weak" | "unresolved" | "manual";
+
+export interface IssueItem {
+  showId: string;
+  title: string | null;
+  kind: TitleKind | null;
+  year: number | null;
+  poster: string | null;
+  imdbId: string | null;
+  mapped: { backupShowId: string | null; score: number | null; manual: boolean } | null;
+}
+
+export interface BackupCandidate {
+  id: string;
+  title: string;
+  year: number | null;
+  kind: TitleKind;
+  imdbId: string | null;
+  poster: string | null;
+  score: number | null;
+}
 
 function yearOf(value: unknown): number | null {
   if (!value) return null;
@@ -228,21 +255,59 @@ export class ProviderFallbackService {
     return run;
   }
 
-  private async doResolve(provider: string, showId: string): Promise<FallbackResult | null> {
-    const backup = this.backupFor(provider);
+  /**
+   * The same title on the other side of a configured pair, enabled or not —
+   * used to share watch progress both ways. Forward (this is the source) reuses
+   * the matcher and its stored result; reverse (this is a backup) only reads
+   * what the matcher already stored. Never throws.
+   */
+  async counterpart(provider: string, showId: string): Promise<{ provider: string; showId: string } | null> {
+    try {
+      const backup = this.configuredBackup(provider);
+      if (backup && backup !== provider && this.host.getProviderByName(backup)) {
+        const found = await this.doResolve(provider, showId, backup);
+        if (found?.show?.id) return { provider: backup, showId: String(found.show.id) };
+      }
+      const rows = await this.host.db.all<{ provider: string; show_id: string }>(
+        `SELECT provider, show_id FROM provider_title_map
+          WHERE backup_provider = $1 AND backup_show_id = $2`,
+        [provider, showId],
+      );
+      const hit = rows.find((r) => this.configuredBackup(r.provider) === provider);
+      return hit ? { provider: hit.provider, showId: hit.show_id } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async doResolve(provider: string, showId: string, backupSlug?: string): Promise<FallbackResult | null> {
+    const backup = backupSlug ?? this.backupFor(provider);
     if (!backup) return null;
 
     const mapped = await this.host.db.one<{
       backup_show_id: string | null;
       score: number | null;
+      manual: boolean | null;
       age_ms: number;
     }>(
-      `SELECT backup_show_id, score,
+      `SELECT backup_show_id, score, manual,
               (EXTRACT(EPOCH FROM (NOW() - matched_at)) * 1000)::float8 AS age_ms
          FROM provider_title_map
         WHERE provider = $1 AND show_id = $2 AND backup_provider = $3`,
       [provider, showId, backup],
     );
+
+    // A hand-made decision is final: never re-searched, never overwritten.
+    if (mapped?.manual) {
+      if (!mapped.backup_show_id) return null;
+      try {
+        const show = await this.host.getShowDetails(backup, mapped.backup_show_id);
+        if (show?.title) return { show, provider: backup, from: { provider, showId }, score: 1 };
+      } catch {
+        // Unavailable right now; keep the pin.
+      }
+      return null;
+    }
 
     if (mapped?.backup_show_id) {
       try {
@@ -278,7 +343,8 @@ export class ProviderFallbackService {
       `INSERT INTO provider_title_map (provider, show_id, backup_provider, backup_show_id, score, matched_at)
        VALUES ($1, $2, $3, $4, $5, NOW())
        ON CONFLICT (provider, show_id, backup_provider) DO UPDATE SET
-         backup_show_id = EXCLUDED.backup_show_id, score = EXCLUDED.score, matched_at = NOW()`,
+         backup_show_id = EXCLUDED.backup_show_id, score = EXCLUDED.score, matched_at = NOW()
+         WHERE provider_title_map.manual = FALSE`,
       [provider, showId, backup, match?.candidate.id ?? null, match?.score ?? null],
     );
     if (!match) return null;
@@ -418,6 +484,8 @@ export class ProviderFallbackService {
     snapshots: number;
     matched: number;
     unmatched: number;
+    weak: number;
+    manual: number;
     missing: number;
     capture: CaptureState | null;
   }> {
@@ -427,9 +495,11 @@ export class ProviderFallbackService {
       [provider],
     );
     const map = backup
-      ? await this.host.db.one<{ matched: string; unmatched: string }>(
+      ? await this.host.db.one<{ matched: string; unmatched: string; weak: string; manual: string }>(
           `SELECT COUNT(*) FILTER (WHERE backup_show_id IS NOT NULL)::text AS matched,
-                  COUNT(*) FILTER (WHERE backup_show_id IS NULL)::text AS unmatched
+                  COUNT(*) FILTER (WHERE backup_show_id IS NULL AND NOT manual)::text AS unmatched,
+                  COUNT(*) FILTER (WHERE backup_show_id IS NOT NULL AND NOT manual AND score < ${WEAK_SCORE})::text AS weak,
+                  COUNT(*) FILTER (WHERE manual)::text AS manual
              FROM provider_title_map WHERE provider = $1 AND backup_provider = $2`,
           [provider, backup],
         )
@@ -438,8 +508,155 @@ export class ProviderFallbackService {
       snapshots: Number(snap?.n ?? 0),
       matched: Number(map?.matched ?? 0),
       unmatched: Number(map?.unmatched ?? 0),
+      weak: Number(map?.weak ?? 0),
+      manual: Number(map?.manual ?? 0),
       missing: await this.missingCount(provider),
       capture: this.captureState(provider),
     };
+  }
+
+  /**
+   * Library titles of `provider` whose stand-in on the backup needs a look.
+   * `unmatched`: searched, nothing found · `weak`: matched but below WEAK_SCORE ·
+   * `unresolved`: not searched yet or no saved name · `manual`: fixed by hand.
+   */
+  async listIssues(
+    provider: string,
+    opts: { filter: IssueFilter; page?: number; q?: string },
+  ): Promise<{ items: IssueItem[]; total: number; page: number; pageSize: number }> {
+    const backup = this.configuredBackup(provider);
+    if (!backup) throw new FallbackConfigError("No backup configured for this provider");
+    const pageSize = ISSUES_PAGE_SIZE;
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+
+    const where: Record<IssueFilter, string> = {
+      unmatched: "m.show_id IS NOT NULL AND m.backup_show_id IS NULL AND m.manual = FALSE",
+      weak: `m.backup_show_id IS NOT NULL AND m.manual = FALSE AND m.score < ${WEAK_SCORE}`,
+      unresolved: "m.show_id IS NULL",
+      manual: "m.manual = TRUE",
+    };
+    const filter = where[opts.filter];
+    if (!filter) throw new FallbackConfigError("Unknown filter");
+
+    const q = (opts.q ?? "").trim();
+    const params: unknown[] = [provider, backup];
+    let search = "";
+    if (q) {
+      params.push(q);
+      search = `AND POSITION(LOWER($${params.length}) IN LOWER(COALESCE(s.title, l.show_id))) > 0`;
+    }
+    const from = `FROM (
+          SELECT provider, show_id FROM watchlist
+          UNION SELECT provider, show_id FROM favorites
+          UNION SELECT provider, show_id FROM ratings
+          UNION SELECT provider, show_id FROM watch_history
+        ) l
+        LEFT JOIN provider_title_snapshots s ON s.provider = l.provider AND s.show_id = l.show_id
+        LEFT JOIN provider_title_map m
+               ON m.provider = l.provider AND m.show_id = l.show_id AND m.backup_provider = $2
+        WHERE l.provider = $1 AND ${filter} ${search}`;
+
+    const count = await this.host.db.one<{ n: string }>(`SELECT COUNT(*)::text AS n ${from}`, params);
+    const rows = await this.host.db.all<{
+      show_id: string;
+      kind: TitleKind | null;
+      title: string | null;
+      year: number | null;
+      poster: string | null;
+      imdb_id: string | null;
+      backup_show_id: string | null;
+      score: number | null;
+      manual: boolean | null;
+      has_map: boolean;
+    }>(
+      `SELECT l.show_id, s.kind, s.title, s.year, s.poster, s.imdb_id,
+              m.backup_show_id, m.score, m.manual, (m.show_id IS NOT NULL) AS has_map
+         ${from}
+        ORDER BY COALESCE(s.title, l.show_id), l.show_id
+        LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+      params,
+    );
+
+    return {
+      total: Number(count?.n ?? 0),
+      page,
+      pageSize,
+      items: rows.map((r) => ({
+        showId: r.show_id,
+        title: r.title,
+        kind: r.kind,
+        year: r.year,
+        poster: r.poster,
+        imdbId: r.imdb_id,
+        mapped: r.has_map
+          ? { backupShowId: r.backup_show_id, score: r.score, manual: !!r.manual }
+          : null,
+      })),
+    };
+  }
+
+  /** Candidates on the backup for a manual pick, scored against the saved name when `showId` is given. */
+  async searchBackup(provider: string, query: string, showId?: string): Promise<BackupCandidate[]> {
+    const backup = this.configuredBackup(provider);
+    if (!backup) throw new FallbackConfigError("No backup configured for this provider");
+    if (!this.host.getProviderByName(backup) || this.host.isProviderDisabled(backup)) {
+      throw new FallbackConfigError("The backup provider is not available");
+    }
+    const q = query.trim();
+    if (!q) return [];
+    const want = showId ? await this.wanted(provider, showId) : null;
+    const results = (await this.host.searchQuiet(backup, q)) ?? [];
+    const out: BackupCandidate[] = [];
+    for (const item of results) {
+      const c = toCandidate(item);
+      if (!c) continue;
+      out.push({
+        id: c.id,
+        title: c.title,
+        year: c.year,
+        kind: c.kind,
+        imdbId: c.imdbId,
+        poster: item.poster ?? null,
+        score: want ? scoreCandidate(want, c) : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Pins a title to `backupShowId` (or, with null, to "no equivalent"). The
+   * target must resolve on the backup, so a typo can't pin a dead id.
+   */
+  async setMapping(provider: string, showId: string, backupShowId: string | null): Promise<void> {
+    const backup = this.configuredBackup(provider);
+    if (!backup) throw new FallbackConfigError("No backup configured for this provider");
+    if (backupShowId) {
+      let show: any = null;
+      try {
+        show = await this.host.getShowDetails(backup, backupShowId);
+      } catch {
+        show = null;
+      }
+      if (!show?.title) throw new FallbackConfigError("That title doesn't exist on the backup");
+    }
+    await this.host.db.query(
+      `INSERT INTO provider_title_map
+         (provider, show_id, backup_provider, backup_show_id, score, matched_at, manual)
+       VALUES ($1, $2, $3, $4, $5, NOW(), TRUE)
+       ON CONFLICT (provider, show_id, backup_provider) DO UPDATE SET
+         backup_show_id = EXCLUDED.backup_show_id, score = EXCLUDED.score,
+         matched_at = NOW(), manual = TRUE`,
+      [provider, showId, backup, backupShowId, backupShowId ? 1 : null],
+    );
+  }
+
+  /** Drops a pin (or any match): the title goes back to automatic matching. */
+  async clearMapping(provider: string, showId: string): Promise<void> {
+    const backup = this.configuredBackup(provider);
+    if (!backup) throw new FallbackConfigError("No backup configured for this provider");
+    await this.host.db.query(
+      `DELETE FROM provider_title_map WHERE provider = $1 AND show_id = $2 AND backup_provider = $3`,
+      [provider, showId, backup],
+    );
   }
 }

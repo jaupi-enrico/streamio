@@ -26,10 +26,8 @@ Run from repo root (`web/`) unless noted.
 - `npm run dev` — run compiled server via nodemon (build/watch first; runs `dist/index.js`, not source)
 - `npm start` — run `dist/index.js` directly · `npm run stop` — kill the `node dist/index.js`
   started from this directory (matches on the process's cwd)
-- **Never `pkill -f "node dist/index.js"`** (or any pattern that broad) to stop a test server: the
-  host-side `login-checker` and `power-controller` run with that exact command line, and killing
-  `login-checker` makes `power-controller` think nobody is logged in and power the machine off.
-  Stop what you started by PID (`$!`) or by port (`fuser -k 8099/tcp`), or use `npm run stop`.
+- **Never `pkill -f "node dist/index.js"`** (or any pattern that broad) to stop a test server: other
+  host-side Node processes (the live install, an agent) can match that pattern. Stop what you started by PID (`$!`) or by port (`fuser -k 8099/tcp`), or use `npm run stop`.
 - `npx tsc --noEmit` — type-check only, fastest correctness check
 - `npm run test:providers` — smoke test for the `local` provider (`tests/providers.test.mjs`):
   builds, then walks one movie and one show already in the database through
@@ -92,13 +90,15 @@ redirected** — a 302 is fatal for Chromecast (CAF won't chase a cross-origin r
 manifest, error 905), the manifest rewriter stamps this service's public base into every
 rendition/segment, and a 302'd POST doesn't survive as a POST.
 
-### `power-controller/` and `login-checker/`
+### Power: owned by server-up, not this repo
 
-Standalone npm packages, run **on the host**, not Docker — the app can't power off its own
-machine. `power-controller/` polls `GET /internal/power/status` and runs the platform poweroff
-command. `login-checker/` is an optional localhost-only presence beacon tied to the OS login
-session; `power-controller` checks it before an idle-triggered (not manual) shutdown so a
-present user isn't shut out. See each subproject's README.
+Idle auto-stop, wake-on-request and host power-off live in server-up (`server-up/docs/power-control.md`,
+`docs/integration-guide.md` §9). This app only reports usage: `GET /internal/usage`
+(`routes/usage.router.ts`, `X-Usage-Secret` = `USAGE_SECRET`) in server-up's native `serverup` format. Keep
+the rules: anything that is not real use (health, metrics, update/sync polls, the usage poll itself — all in
+`ACTIVITY_EXCLUDED_PATHS`) never counts as activity, and when the answer can't be determined the endpoint
+returns non-200, never `inUse:false` (server-up treats `unknown` as never-idle). There is no power UI,
+setting or shutdown flag here any more.
 
 ### `updater/`
 
@@ -312,8 +312,15 @@ disable triggers it; there is no runtime failure detection.
   source's. `backupFor` is one hop: a disabled backup never chains onward.
 - Setting lives in `app_settings` `provider_fallbacks` (`SettingsService`), loaded in
   `WebServer.start()`; `PUT /api/settings/providers/:slug/backup`, `GET …/backup/status`.
-- **Not carried over:** watch *progress* recorded under the blocked source's episode ids — the
-  backup's episodes have different ids, so a rewatch starts fresh under the backup.
+- **Watch progress is overlaid, not moved or mirrored.** For any configured pair, source enabled or
+  not, the watch page (`session.ts` `counterpart()`, `overlayProgress` in `logic/episodes.ts`) fetches
+  the other side's rows — `show.fallback` when serving a backup copy, else `GET
+  /api/account/history/counterpart/:provider/:showId` (`FallbackService.counterpart`, which matches
+  on first use and stores it in `provider_title_map`) — and maps them onto the current episodes by
+  `episode_label` (`S{n}E{m}`); a movie compares both rows. The more recent `watched_at` wins. New
+  progress is written under the provider actually playing only (a mirror write would double the
+  `user_stats` watch time). Home/history lists are not merged, rows with no label can't match, and
+  the Flutter client needs the same.
 
 ### Genres
 
@@ -366,10 +373,10 @@ Browsing by genre is a **separate listing from search** — `/api/search?query=`
   **slugs are permanent**, since a rename orphans every `user_badges` row already earned under the
   old one. Badges are awarded on the stats read and never revoked. See
   [docs/features.md](docs/features.md#account-stats-and-badges).
-- **`idle-shutdown.service.ts`** — tracks idle state via Redis last-activity timestamp (updated
-  on every request except `ACTIVITY_EXCLUDED_PATHS`), exposes `{shouldShutdown, reason}`. Policy
-  only. `routes/power.router.ts` (`/internal/power`, `X-Power-Secret` gated) exposes this to
-  host-side `power-controller/`. Admin controls under `/api/settings/power`.
+- **`usage.service.ts`** — in-memory "is this install in use" report for server-up: `inUse` while an
+  HLS request was seen in the last 90 s (per ip+UA), a room socket is open (`RoomHub.connectionCount`), an
+  encode runs/is queued (`TranscodeService.isBusy`) or an upload chunk arrived in the last 2 min;
+  `lastActivityAt` is the last non-excluded request. Fed by the activity middleware in `server.ts`.
 - **`intro-db.service.ts`** — powers the watch page's "Skip Intro/Recap/Credits/Preview" button
   via the official `theintrodb` npm client ([TheIntroDB](https://theintrodb.org)). Needs a native
   TMDB or IMDB id — `local_titles.imdb_id`, filled in by hand or via the admin "fill in from a
@@ -443,7 +450,7 @@ everyone.
   throws. The filter uses `starts_with`, not `LIKE` (a `%` in the prefix was a wildcard).
 - **Metrics** (`prom-client`): label by `routeLabel` (route *template*) only — a raw path or id as a
   label makes one series per title. `/internal/metrics` is off without `METRICS_TOKEN` and is in
-  `ACTIVITY_EXCLUDED_PATHS` so scraping doesn't keep the idle-shutdown clock alive.
+  `ACTIVITY_EXCLUDED_PATHS` so scraping doesn't keep the usage report's activity clock alive.
 
 ### Internationalization (`frontend/src/lib/i18n.ts`)
 

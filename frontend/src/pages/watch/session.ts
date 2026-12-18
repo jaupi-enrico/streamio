@@ -23,12 +23,15 @@ import { getSelectedProvider, setSelectedProvider, withProvider } from "../../li
 import {
   episodeLabel,
   initialCompact,
+  isNewer,
+  overlayProgress,
   toEpisodeCard,
   viewRevealing,
   type ApiEpisode,
   type ApiSeason,
   type EpisodeCard,
   type EpisodeView,
+  type LabelledProgress,
   type ProgressEntry,
 } from "./logic/episodes";
 import {
@@ -550,6 +553,28 @@ export class WatchSession {
    * mark watched/in-progress without a request per episode. Guests and
    * errors just leave every episode unmarked.
    */
+  private counterpartRef: Promise<{ provider: string; showId: string } | null> | null = null;
+
+  /**
+   * The same title on the other side of a configured backup pair, or null.
+   * A served backup copy already says where it came from; otherwise the server
+   * is asked (and may match the title on first use). Once per session.
+   */
+  private counterpart(): Promise<{ provider: string; showId: string } | null> {
+    if (!this.counterpartRef) {
+      const from = this.snap.show?.fallback;
+      const provider = getSelectedProvider();
+      this.counterpartRef = from
+        ? Promise.resolve({ provider: from.fromProvider, showId: from.fromShowId })
+        : !getAccessToken() || !provider || !this.showId
+          ? Promise.resolve(null)
+          : api<{ provider: string; showId: string } | null>(
+              `/api/account/history/counterpart/${encodeURIComponent(provider)}/${encodeURIComponent(this.showId)}`,
+            ).catch(() => null);
+    }
+    return this.counterpartRef;
+  }
+
   private async loadEpisodeProgressMap(): Promise<void> {
     const map = new Map<string, ProgressEntry>();
     this.set({ progress: map });
@@ -562,8 +587,19 @@ export class WatchSession {
       );
       if (Array.isArray(rows)) {
         rows.forEach((row) => map.set(row.episode_id, row));
-        this.set({ progress: new Map(map) });
       }
+      // Other side of a backup pair (the blocked source's title, or the
+      // source/backup it is paired with): its rows have other episode ids, so
+      // carry them over by S{n}E{m}; the more recently watched side wins.
+      // Read-only — neither side's rows are rewritten.
+      const other = await this.counterpart();
+      if (other) {
+        const old = await api<LabelledProgress[]>(
+          `/api/account/history/progress/${encodeURIComponent(other.provider)}/${encodeURIComponent(other.showId)}`,
+        );
+        if (Array.isArray(old)) overlayProgress(map, old, this.snap.episodes);
+      }
+      this.set({ progress: new Map(map) });
     } catch (e) {
       console.warn("[episodeProgress] failed to load", e);
     }
@@ -718,7 +754,22 @@ export class WatchSession {
           episodeId: contentType === "episode" ? episodeId : null,
         }),
       });
-      if (entry && entry.progress_seconds > 10 && !entry.completed) return entry.progress_seconds;
+      let best: ProgressEntry | null = entry && entry.progress_seconds != null ? entry : null;
+      if (contentType === "episode") {
+        // The merged map already holds both sides, translated to these ids.
+        best = this.snap.progress.get(episodeId) ?? best;
+      } else {
+        const other = await this.counterpart();
+        if (other) {
+          const old = await api<ProgressEntry | null>("/api/account/history/progress/", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider: other.provider, showId: other.showId, episodeId: null }),
+          });
+          if (old && old.progress_seconds != null && (!best || isNewer(old.watched_at, best.watched_at))) best = old;
+        }
+      }
+      if (best && best.progress_seconds > 10 && !best.completed) return best.progress_seconds;
     } catch (e) {
       console.error("[resume] error", e);
     }
