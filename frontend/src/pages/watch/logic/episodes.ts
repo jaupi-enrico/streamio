@@ -129,11 +129,25 @@ export function overlayProgress(
   episodes: readonly Pick<EpisodeCard, "id" | "seasonNum" | "episodeNum">[],
 ): number {
   const byLabel = new Map<string, string>();
-  for (const ep of episodes) byLabel.set(episodeLabel(ep).toUpperCase(), ep.id);
+  const byNumber = new Map<string, string[]>();
+  for (const ep of episodes) {
+    byLabel.set(episodeLabel(ep).toUpperCase(), ep.id);
+    const n = String(ep.episodeNum);
+    byNumber.set(n, [...(byNumber.get(n) ?? []), ep.id]);
+  }
   let carried = 0;
   for (const row of sourceRows) {
     const label = row.episode_label?.trim().toUpperCase();
-    const id = label ? byLabel.get(label) : undefined;
+    if (!label) continue;
+    let id = byLabel.get(label);
+    if (!id) {
+      // Sources number seasons differently (S1E3 here, S?E3 there — one has no
+      // season number at all). Fall back to the episode number alone, but only
+      // when it names exactly one episode of this show.
+      const num = /^S[^E]*E(\d+)$/.exec(label)?.[1];
+      const same = num ? byNumber.get(num) : undefined;
+      if (same?.length === 1) id = same[0];
+    }
     if (!id) continue;
     const own = map.get(id);
     if (own && !isNewer(row.watched_at, own.watched_at)) continue;

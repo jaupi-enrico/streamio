@@ -93,6 +93,20 @@ describe("overlayProgress", () => {
     expect(map.get("b1")).toBe(own);
   });
 
+  it("falls back to the episode number when seasons are numbered differently", () => {
+    const noSeason = [
+      { id: "x1", seasonNum: "?", episodeNum: 1 },
+      { id: "x2", seasonNum: "?", episodeNum: 2 },
+    ];
+    const map = new Map<string, ProgressEntry>();
+    expect(overlayProgress(map, [row("S1E2")], noSeason)).toBe(1);
+    expect(map.get("x2")).toBeDefined();
+    // Two seasons both numbered unknown: episode 1 is ambiguous, so nothing is guessed.
+    const twoSeasons = [...noSeason, { id: "y1", seasonNum: "?", episodeNum: 1 }];
+    const none = new Map<string, ProgressEntry>();
+    expect(overlayProgress(none, [row("S1E1")], twoSeasons)).toBe(0);
+  });
+
   it("the more recently watched side wins", () => {
     const own: ProgressEntry = {
       episode_id: "b1", completed: false, progress_seconds: 9, duration_seconds: 10, watched_at: "2026-01-02T00:00:00Z",
