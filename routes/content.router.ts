@@ -82,9 +82,12 @@ function rewriteHlsManifest(text: string, source: URL, proxyPrefix: string): str
 
 // Host and path only: the query string of a resolved stream URL is where its
 // signed token lives.
-/** First-byte budget for one upstream attempt, and how many attempts. Together
- *  (plus the pauses between them) they stay under the 30s TTFB budget the
- *  players give a fragment, so a dead upstream still answers 504 in time. */
+/** First-byte budget for one upstream attempt, and how many attempts. The first
+ *  is short because a player can give up well before its nominal 30s (a Cast
+ *  device quit a segment after ~10s), so a stalled request has to be replaced
+ *  early. Later ones are longer, so a merely slow upstream still gets served.
+ *  All together (plus pauses) they stay under 30s and a dead one answers 504. */
+const UPSTREAM_FIRST_TTFB_MS = 4_000;
 const UPSTREAM_TTFB_MS = 8_000;
 const UPSTREAM_ATTEMPTS = 3;
 const UPSTREAM_RETRY_DELAY_MS = 300;
@@ -752,10 +755,10 @@ export function createContentRouter(
         const upstreamHeaders = upstreamHeadersFor(target, refOverride);
 
         /** One request, headers only; the timer is cleared once they arrive. */
-        const fetchOnce = async (range: string | undefined) => {
+        const fetchOnce = async (range: string | undefined, ttfbMs: number) => {
             const controller = new AbortController();
             inFlight = controller;
-            const timer = setTimeout(() => controller.abort(), UPSTREAM_TTFB_MS);
+            const timer = setTimeout(() => controller.abort(), ttfbMs);
             try {
                 return await safeFetch(target, {
                     signal: controller.signal,
@@ -776,7 +779,7 @@ export function createContentRouter(
                 if (clientGone) throw Object.assign(new Error("client gone"), { name: "AbortError" });
                 const last = attempt >= UPSTREAM_ATTEMPTS;
                 try {
-                    const result = await fetchOnce(range);
+                    const result = await fetchOnce(range, attempt === 1 ? UPSTREAM_FIRST_TTFB_MS : UPSTREAM_TTFB_MS);
                     if (result.response.status < 500 || last) return result;
                     recordCastProxyRetry("upstream-5xx");
                     console.warn("[CAST-PROXY] upstream", result.response.status, "retrying", logSafeUrl(result.url));

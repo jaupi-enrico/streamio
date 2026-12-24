@@ -515,7 +515,7 @@ that only a server-side fetch can attach. `/api/cast-proxy` fetches server-side 
 Referer/UA and rewrites every nested manifest URI to stay looped through the proxy.
 **It retries flaky upstreams itself**, because the Cast receiver abandons a segment (error 301)
 after a few failures that a fresh connection would have fixed: first-byte time is bounded per
-attempt (8s × 3, under the players' 30s TTFB budget — then 504), 5xx/stalls/resets are retried,
+attempt (4s, then 8s × 2, under the players' 30s TTFB budget — then 504), 5xx/stalls/resets are retried,
 and a segment body that dies mid-transfer is resumed with a `Range` request from the first unsent
 byte and spliced onto the same response. Out of resumes, the socket is destroyed rather than
 ended, so the player sees a network error, never a short body it would take as complete.
