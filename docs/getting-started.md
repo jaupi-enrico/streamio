@@ -23,7 +23,7 @@ the "My Library" admin page, not fetched from any external source.
 - Multi-server sync: merge watchlist, favorites, ratings, history and follows across
   independently hosted Streamio instances ("hosting points"), configurable by an admin
 - Chromecast support via a custom receiver app (handles demuxed HLS audio/video correctly)
-- Optional host auto-shutdown after idle time, with a companion host-side power-controller
+- Usage reporting for [server-up](features.md#usage-reporting-for-server-up), which handles idle auto-stop and host power-off
 - Seamless updates: schema migrations applied automatically at boot, build/version reporting, a
   version gate for native clients, and optional one-click (or unattended) self-update from GitHub
   releases

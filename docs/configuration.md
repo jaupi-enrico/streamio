@@ -94,19 +94,18 @@ of these fixes it:
 - Set it directly, if you already know the address is yours:
   `docker exec -i streamio-db psql -U postgres -d streamio -c "UPDATE users SET email_verified = TRUE WHERE email = 'you@example.com';"`
 
-## Power Controller / Auto-Shutdown
+## server-up usage report
 
-Shared secret the host-side `power-controller` (see
-[Auto-Shutdown / Power Control](features.md#auto-shutdown--power-control)) must send as
-`X-Power-Secret` when polling `GET /internal/power/status`. Leave unset to disable the endpoint
-(the feature is opt-in).
+Shared secret server-up's `http-usage` integration must send as `X-Usage-Secret` when polling
+`GET /internal/usage` (see [Usage reporting](features.md#usage-reporting-for-server-up)). Leave
+unset to disable the endpoint (it answers 503).
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
 ```
-POWER_CONTROLLER_SECRET=
+USAGE_SECRET=
 ```
 
 ## Sign-ups
@@ -119,7 +118,7 @@ POWER_CONTROLLER_SECRET=
 
 | Variable | Description |
 |---|---|
-| `METRICS_TOKEN` | **Optional.** Enables `GET /internal/metrics` (Prometheus text format), gated by `Authorization: Bearer <token>` or `X-Metrics-Token`. Unset, the endpoint answers 404. Labels are route templates (never raw paths) and carry nothing about users or titles. Scrapes are excluded from the idle-shutdown activity clock, so Prometheus polling won't keep the machine awake. |
+| `METRICS_TOKEN` | **Optional.** Enables `GET /internal/metrics` (Prometheus text format), gated by `Authorization: Bearer <token>` or `X-Metrics-Token`. Unset, the endpoint answers 404. Labels are route templates (never raw paths) and carry nothing about users or titles. Scrapes are excluded from the usage report's activity clock, so Prometheus polling won't keep the machine awake. |
 | `AUDIT_RETENTION_DAYS` | **Optional**, default `180`. How long audit-log entries are kept; pruned once a day. `0`, negative or non-numeric values fall back to the default rather than deleting everything. |
 
 ## Chromecast

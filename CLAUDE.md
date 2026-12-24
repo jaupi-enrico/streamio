@@ -74,7 +74,7 @@ before type-checking it on a fresh clone.
 
 Server start applies pending DB migrations first — no separate migrate command, no running
 against a stale schema. `npm run release` (`scripts/release.sh`) bumps/commits/tags/pushes and
-publishes a GitHub Release via `gh`; see `docs/UPDATES.md`/`docs/CHEATSHEET.md`.
+publishes a GitHub Release via `gh`; see `docs/versioning-and-updates.md`/`docs/cheatsheet.md`.
 
 ### Chromecast receiver
 
@@ -136,7 +136,7 @@ Starts `dist/index.js` on 8080, `GIT_SHA`/`BUILD_TIME` baked in as build args. `
     shared-secret (`requireHostingPointSecret`), not user auth.
   - `room.router.ts` (`/api/rooms`) — watch-party create/get/join/leave/close, all `requireAuth`.
   - `public.router.ts` serves the React app shell for every page route; bundle files via
-    `express.static("public")`.
+    `frontendAssets()` (`routes/frontend-app.ts`).
 - **`PlatformHandler.ts`** — `WebPlatformHandler extends PlatformHandler`
   (`core/models/PlatformHandler.ts`): the caching layer. Every content method (`getHome`,
   `search`, `getShowDetails`, `getEpisodes`, `getServers`, `resolveVideo`, ...) wraps the
@@ -185,13 +185,14 @@ Starts `dist/index.js` on 8080, `GIT_SHA`/`BUILD_TIME` baked in as build args. `
   `getListOfProviders()` returns every concrete slug, flat.
 
   Empty name → default family's default variant (`local`). Unrecognized name →
-  `UnknownProviderError` → **400** (it used to silently fall back to default, so a wrong-provider
-  request got another source's catalogue back under the wrong name). **A provider's `getName()`
+  `UnknownProviderError` → **400** (never a silent fallback to the default, which would serve
+  another source's catalogue under the wrong name). **A provider's `getName()`
   must equal its variant slug**, `getLanguage()` its registered language — both checked in the
   `Core` constructor, throw at boot. `getDefaultProviderName()` exists so nothing reads the slug
   off `getName()` by luck.
 
-  A family can be `adult: true` (omitted from `getListOfProviders()` unless asked) — a
+  A family can be `adult: true` (omitted from `getListOfProviders()` unless one of its
+  `adultGates` is open) — a
   whole-provider 18+ source, distinct from the per-item `adult` flag a title carries (see "18+
   content" below). `LocalProvider`'s family never sets this; its titles are gated individually.
   Each family carries `displayName`/`description`, each variant `languageLabel`.
@@ -199,7 +200,7 @@ Starts `dist/index.js` on 8080, `GIT_SHA`/`BUILD_TIME` baked in as build args. `
   `family`/`language`/the family's `languages` array, so a client groups by `family` with a
   language selector. `GET /api/providers` sends this as `catalog` (plus bare `providers` names
   for older clients, and `default`). **The label for a provider lives here and nowhere else** —
-  Flutter renders whatever the catalog says. (`public/scripts/provider-names.js` keeps its own
+  Flutter renders whatever the catalog says. (`frontend/src/lib/provider-names.ts` keeps its own
   fallback copy since the web frontend, unlike the app, ships with the server and can't fall out
   of step.)
 
@@ -262,7 +263,7 @@ Starts `dist/index.js` on 8080, `GIT_SHA`/`BUILD_TIME` baked in as build args. `
   keywords, logo — assigned to `.details` after construction and carried through `copy()`.
   `Season` carries `overview`/`episodeCount`/`released` the same way. **Every field is optional
   and absence means "this source doesn't publish it", never a default** — a provider must leave a
-  key off rather than write a zero, and consumers (`public/scripts/details.js`) drop the row
+  key off rather than write a zero, and consumers (`frontend/src/pages/details/DetailsPage.tsx`) drop the row
   rather than print a placeholder. `GET /api/shows/:id` serializes the whole object as-is, so
   adding a field is safe anytime; renaming one is a client-visible change. `LocalProvider.ts`
   does not currently populate `.details` — its metadata (title, overview, poster, banner,
@@ -409,11 +410,11 @@ everyone.
   `Map<roomCode, Map<WebSocket, ClientMeta>>` per process — no cross-instance pub/sub, fine at
   expected scale. `state` messages persist via `RoomService.updateState` and rebroadcast; REST
   join/leave/close call `RoomHub.notifyMembersChanged`/`.closeRoom` directly.
-- **Client (`public/scripts/room-sync.js`, wired into `watch.js`)** — `RoomConnection` wraps WS
-  with auto-reconnect. `watch.js`'s `applyingRemoteState` flag + `roomEchoGuard` stop an applied
-  remote state from re-broadcasting as a new local change. UI is the `#roomPanel` slide-in from
-  `#roomBtn`. `details.html`'s "Watch Party" button creates a room and deep-links to
-  `/watch?...&room=<code>`; `/rooms` is the join-by-code landing page.
+- **Client (`frontend/src/pages/watch/room.ts`, `RoomSync`)** — `RoomConnection`
+  (`room-connection.ts`) wraps WS with auto-reconnect. `RoomSync`'s `applyingRemoteState` flag +
+  `shouldSuppressEcho` stop an applied remote state from re-broadcasting as a new local change. UI
+  is the `#roomPanel` slide-in from `#roomBtn`. The details page's "Watch Party" button creates a
+  room and deep-links to `/watch?...&room=<code>`; `/rooms` is the join-by-code landing page.
 
 ### Local media: tracks, thumbnails, queue (`services/transcode.service.ts`, `services/media-tracks.ts`)
 
@@ -470,23 +471,19 @@ names/descriptions (`badges.catalog.ts`), provider/family labels — and emails.
 that is both shown and compared against (`DELETE`, `SHUTDOWN`) is passed to `t()` as a `{word}` param,
 never translated.
 
-### Legacy vanilla frontend (`public/`) — deleted
+### Watch page and shared frontend behaviour
 
-The old static HTML/CSS/JS pages are gone (a ported copy of every page lives in `frontend/`; the
-notes below describe behaviour that was carried over, and the `public/scripts/*.js` names in
-comments are references to the deleted originals). It had one HTML/CSS/JS trio per page: `home`, `catalog`, `search`, `providers`,
-`details`, `watch` (hls.js, vendored), `rooms`, `account`, `login`, `verify-email`,
-`reset-password`, `tv` (TV sign-in phone half). `auth.js`/`social.js` hold cross-page helpers.
+All pages live in `frontend/`. `public/scripts/*.js` names in code comments refer to deleted
+originals.
 
-`show-meta.js` is the other cross-page helper: **what a title's metadata *is* lives there, only
-the markup lives in the pages.** `showMeta()` builds the one-line summary under a card title on
-home/catalog/search; `showFacts()` returns the ordered `{label, value}` list the watch page
-renders as chips and the details page as table rows. Both read `item.details` (`ShowDetails`).
+`frontend/src/lib/show-meta.ts`: **what a title's metadata *is* lives there, only the markup
+lives in the pages.** `showMeta()` builds the one-line summary under a card title on
+home/catalog/search; `showFacts()` returns the ordered `{label, value}` list the details page
+renders as table rows. Both read `item.details` (`ShowDetails`).
 **Never print a placeholder for missing data** — a field the source didn't publish means the row
-is dropped, not filled with `—`; that dash was on nearly every catalogue card because the meta
-line only ever looked at `runtime`/`genres`, which no listing sets.
+is dropped, not filled with `—`.
 
-`preferences.js` owns the **common preferences** (Account → Preferences, grouped: playback,
+`frontend/src/lib/preferences.ts` owns the **common preferences** (Account → Preferences, grouped: playback,
 browsing, privacy, accessibility): their keys, labels, controls and defaults. They are ordinary
 `user_preferences` rows — the same generic `/api/account/preferences/:key` store the tab's
 "Custom" list edits — so adding one needs no backend change. **Every default must equal what the
@@ -495,13 +492,13 @@ change. Values are cached in `localStorage` (`streamio.prefs`, cleared on logout
 apply them before its fetch lands; `readPreferences` coerces free-form JSON to each preference's
 type and falls back to the default. Display/accessibility ones (text size, readable font, high
 contrast, underlined links, focus highlight, reduce motion, subtitle size/style) are one stylesheet
-`preferences.js` generates and injects on import, so **every page script imports it** — a page
-that doesn't simply ignores them. Pages size text in rem, which is what makes the text-size scale
+applied by `applyGlobalPreferences`, which `main.tsx` calls before React renders (importing the
+module does nothing). Pages size text in rem, which is what makes the text-size scale
 work; a hard-coded `px` font size opts that element out. The one server-enforced key is `share_privacy`, checked in
 `ShareService.createShare` (403) so the app and direct API calls are held to it too.
 
-`watch.js`'s `playResolvedStream`/`buildPlayableUrl` load `payload.playlistUrl` into hls.js via
-`proxyInsecureSource` first. `needsSourceProxy` routes a URL through `/api/cast-proxy` whenever
+`WatchSession.playResolvedStream` (`pages/watch/session.ts`) loads the stream into hls.js through
+`buildPlayableUrl`/`proxyInsecureSource` (`pages/watch/logic/stream.ts`). `needsSourceProxy` routes a URL through `/api/cast-proxy` whenever
 it's plain `http://` on an https page (mixed content) or the resolved payload carries `headers`
 that only a server-side fetch can attach. `/api/cast-proxy` fetches server-side with a fixed
 Referer/UA and rewrites every nested manifest URI to stay looped through the proxy.
@@ -521,26 +518,23 @@ an `.epbtn-progress` child. Selection, the watched/in-progress classes, the prog
 autoplay-next and the cast payload all address episodes through those, so both the rich
 `.epcard` and the dense `.epchip` layouts are built *inside* that button rather than replacing it.
 
-**The grid renders a slice; `currentEpisodesList` stays the whole show.** One Piece is 1100+
+**The grid renders a slice; `WatchSession.episodes` stays the whole show.** One Piece is 1100+
 episodes, so the nav filters by season/block and by a query, and switches density. Autoplay-next,
 room sync and the cast payload all index into the complete list, so **a rendered button must be
 found by `episodeButton(id)`, never by position** — `querySelectorAll(".epbtn")[i]` highlights the
 wrong episode the moment anything but "Tutti" is selected. Anything that makes an episode current
 calls `revealEpisode()` first, so a selection can't land on a button the filter is hiding.
 
-**Anything another account authored goes through `escapeHtml` (`auth.js`) at every `innerHTML`
-sink** — display names, avatar URLs, share messages. These pages keep the access token in
-`sessionStorage` and set no CSP, so a raw display name in the followers list, people search or
-share inbox is a zero-click token steal against whoever *looks* at it. Prefer `textContent`/DOM
-construction where there's a choice; `renderHero`'s avatar is built as DOM because its fallback
-was an inline `onerror` with a user string interpolated into it.
+**Anything another account authored is rendered as JSX text, never through `innerHTML` or
+`dangerouslySetInnerHTML`** — display names, avatar URLs, share messages. The app keeps the access
+token in `sessionStorage` and sets no CSP, so one raw sink in the followers list, people search or
+share inbox is a zero-click token steal against whoever *looks* at it.
 
 ### Frontend (`frontend/`)
 
 React 19 + Vite + strict TS + React Router + TanStack Query. `public.router.ts` serves its shell for
 every page (mount `""`, bundle files at `/assets`, `/vendor`, `/icons` via `frontendAssets()`; 503
-until `npm run build` has produced `dist/frontend`). The old
-admin-only `/preview` mount is gone.
+until `npm run build` has produced `dist/frontend`).
 
 - **Mount from the server, prefix from the browser.** `routes/frontend-app.ts` renders the built
   `index.html` with an inline boot script that writes `window.__STREAMIO_CONFIG__` and a
@@ -548,9 +542,9 @@ admin-only `/preview` mount is gone.
   pathname has in front of the path the server received — **not** `APP_URL`, which on a
   tunnel/redirect install names `https://host/streamio` while the browser is 302'd to the
   tunnel's root (a `/streamio/...` asset URL there 404s and the page renders blank). Every URL in the app goes through `lib/base.ts`
-  (`apiUrl`, `wsUrl`, …) — unlike `public/`, nothing is root-relative, so path-prefixed installs
-  work. Links go through `<AppLink>`/`pageHref()`: in-app when the page is ported
-  (`lib/pages.ts` `IMPLEMENTED_PAGES` + `routes.tsx`, which must agree), the vanilla page otherwise.
+  (`apiUrl`, `wsUrl`, …) — nothing is root-relative, so path-prefixed installs
+  work. Links go through `<AppLink>`/`pageHref()`: in-app for a path listed in
+  `lib/pages.ts` `IMPLEMENTED_PAGES` (+ `routes.tsx`, which must agree), a plain link otherwise.
 - **Tunnel-return service worker** (`/tunnel-sw.js`, rendered by `renderTunnelWorker` in
   `routes/frontend-app.ts`, registered by `lib/tunnel-return.ts`). It sends navigations on a dead
   tunnel hostname (network failure, Cloudflare 520–527/530) back to the same path under
@@ -630,36 +624,41 @@ Three separate things, deliberately not conflated:
   address and answers with a session carrying it, so trusting the claim meant anyone could register
   a listed address that hadn't signed up yet and be an admin in one request. A factory, not a plain
   middleware, because that check needs the database.
-- Account data lives in Postgres; schema in `database/migrations/init.sql`.
+- Account data lives in Postgres; schema in `database/migrations/` (starting at `001_init.sql`).
 
 ### 18+ content
 
-Gated per user by a single `adult_content` boolean in `user_preferences` (set by hand from
-Account → Preferences, no dedicated toggle). Off/absent/logged-out all mean no adult content.
+Gated per user by named **gates**. A source declares its gates in its own provider file
+(`adultGates` on the family descriptor; `local` declares `local`), and the user opens one with a
+`user_preferences` row `adult-<gate>` set to `true` (`adult-all` opens every one; set from
+Account → Preferences). The old `adult_content` key is retired and grants nothing. Key helpers
+are in `core/models/AdultGate.ts`; code outside the provider files never names a gate.
 
-- **`adult.service.ts`** (`AdultService.isAllowed(userId)`) resolves it, Redis-cached 60s, busted
-  by preference writes (`AdultService.invalidate`). Only JSON `true` opens the gate — preferences
-  are free-form JSON, a string `"true"` must not. Anonymous callers are always refused.
-- **Enforcement is server-side** in `provider.router.ts`/`content.router.ts` (both `optionalAuth`)
-  — these routes used to take no auth, so `fetchPublic`/`ensureSessionQuietly` in `auth.js` attach
-  the token when present but never refresh/redirect (browsing logged out stays valid).
-- **The signal is a single per-item flag**: `local_titles.adult`, set by hand by whoever adds the
-  title, surfaced as `adult` on `Movie`/`TvShow`. No denylist, no whole-provider adult family, no
-  separate maturity-rating preference — those existed for scraped sources that no longer exist.
-  `Core`/`ProviderFamily` still support a whole-provider `adult: true` flag generically
-  (`isAdultProvider()`), but `LocalProvider`'s family never sets it.
-- **Individual titles** filtered from `/home`, `/search`, `/shows/:id` (403 on gated detail) via
-  `adult-filter.service.ts` (`isAdultItem`/`filterItems`/`filterCategories`, reading `item.adult`
-  as a plain JSON property). `servers`/`video` **403 as well**: they only ever see an id one level
+- **`adult.service.ts`** (`AdultService.openGates(userId)`) resolves the open set, Redis-cached
+  60s, busted by `adult-` preference writes (`AdultService.invalidate`). Only JSON `true` opens a
+  gate — preferences are free-form JSON, a string `"true"` must not. Anonymous callers get none.
+- **Enforcement is server-side** in `provider.router.ts`/`content.router.ts` (both `optionalAuth`);
+  `fetchPublic`/`ensureSessionQuietly` (`frontend/src/lib/auth.ts`) attach the token when present,
+  and browsing logged out stays valid.
+- **The per-item signal** is `adult` (here `local_titles.adult`, set by hand by whoever adds the
+  title) plus an optional `adultGate`; a flagged item naming no gate takes the family's first one.
+  A source that can't flag items may implement `AdultCatalogProvider.listAdultIds()` as a
+  denylist (`adult-catalog.service.ts`). A whole-provider source sets `adult: true`
+  (`isAdultProvider()`); `LocalProvider`'s family doesn't.
+- **Individual titles** filtered from `/home`, `/search`, `/genres/:id`, `/shows/:id` (403 on
+  gated detail, naming the preference that would unlock it) via `adult-filter.service.ts`
+  (`blockedGate`/`filterItems`/`filterCategories`, reading plain JSON properties). `servers`/`video` **403 as well**: they only ever see an id one level
   below the title, so they walk back up to it via `showIdForPlayableId`
   (`PlayableOwnershipProvider` in `core/models/Provider.ts`, a parse rather than a lookup) and
   check the flag on the cached show. Filtering discovery alone left the id itself as the whole
   gate — one obtained while the preference was on, or shared out of band, played for anyone.
   `seasons/:id/episodes` is still unfiltered: it lists metadata, not anything playable. A provider
   that doesn't implement the capability leaves the gate exactly where it was.
-- **Library rows** are `{provider, show_id}` only, with no `adult` flag to check — `filterAdultRows`
-  in `account.router.ts` is a no-op today; a gated title is instead caught when `GET /api/shows/:id`
-  403s, which `fetchShow` in `account.js` treats as permanent (drop the row).
+- **Library rows** are `{provider, show_id}` only, so `filterAdultRows` in `account.router.ts`
+  looks each title up and applies the same `blockedGate`. It also hides rows of unregistered
+  providers and of closed whole-provider 18+ sources; a failed lookup keeps the row.
+  `GET /api/shows/:id` is the backstop, and `fetchShow` (`frontend/src/lib/api.ts`) treats its
+  403 as permanent (drop the row).
 - **Filtering happens after the cache**, in `adult-filter.service.ts` — `WebPlatformHandler`'s
   response cache stays global/unfiltered/keyed by provider only.
 
@@ -708,9 +707,10 @@ described in `app/CLAUDE.md`.
   register at root), but `APP_URL` must *include* it (`content.router.ts` derives
   `CAST_PUBLIC_BASE` from it; the Cast receiver has no page origin to resolve relative URLs
   against). Get it wrong and the master manifest loads while every segment 404s.
-  **Refresh cookie must not be scoped from the prefix** — the frontend addresses the API
-  root-relative, so a cookie at `/streamio/api/auth/refresh` is never sent from `/streamio/...`
-  pages: login works, session dies at the first token expiry. `REFRESH_COOKIE_PATH` is therefore
+  **Refresh cookie must not be scoped from the prefix** — the browser's request path need not
+  match `APP_URL`'s prefix (the frontend derives its prefix from its own address), so a cookie at
+  `/streamio/api/auth/refresh` may never be sent: login works, session dies at the first token
+  expiry. `REFRESH_COOKIE_PATH` is therefore
   `/`; every set/clear also clears older narrower paths.
   Same trap, two more forms: the proxy resolves a manifest's relative children against the URL
   that **served** it (`upstream.url`), not the one requested — they differ whenever upstream
@@ -726,12 +726,12 @@ described in `app/CLAUDE.md`.
   asks nothing new of them; a client that synthesizes a `server` object will break.
 - **A resolved stream carrying `headers` must be proxied, whatever its host** — those headers
   exist because forbidden fetch/XHR header names (Referer/Origin/`sec-fetch-*`) are needed, so
-  only a server-side fetch can send them. `needsSourceProxy` (`watch.js`) keys off the payload for
+  only a server-side fetch can send them. `needsSourceProxy` (`pages/watch/logic/stream.ts`) keys off the payload for
   this reason rather than a hostname list, since a resolver's CDN host can be generated fresh per
   resolve. `LocalProvider.getVideo` never attaches headers — its URL is this server's own origin
   — so this path is exercised by any future provider that needs it, not by `local` today.
 - **The Chromecast `customData` contract spans three repos.** `buildCastCustomData()`
-  (`watch.js`) attaches provider/show/episode ids, artwork, episode list to every LOAD; Flutter
+  (`frontend/src/pages/watch/logic/cast.ts`) attaches provider/show/episode ids, artwork, episode list to every LOAD; Flutter
   sends the same shape (`app/lib/core/cast/cast_payload.dart`); the receiver (`cast-receiver`)
   consumes it to advance episodes/re-resolve dead streams. Canonical write-up is that repo's
   `docs/protocol.md`. **Every field must stay optional** — the receiver degrades field by field,

@@ -13,8 +13,8 @@ one-paragraph overview and the fastest path to a running instance; everything el
 - **[Architecture](architecture.md)** — how the codebase is layered (routes → services /
   `PlatformHandler` → `Core` → providers), the services layer, auth, watch parties, and the
   frontend.
-- **[Features](features.md)** — multi-server sync, Chromecast casting, auto-shutdown / power
-  control, skip intro/recap/credits/preview.
+- **[Features](features.md)** — multi-server sync, Chromecast casting, usage reporting for
+  server-up, skip intro/recap/credits/preview.
 - **[Versioning & Updates](versioning-and-updates.md)** — build identification, database
   migrations, the native client version gate, and self-update. The full reference.
 - **[Cheat Sheet](cheatsheet.md)** — the update system on one page, for when you just need to
@@ -32,10 +32,6 @@ three run **directly on the host**, so each README has a "Running it continuousl
 by OS (Linux/systemd, Windows/Task Scheduler, macOS/launchd):
 
 - [`updater/README.md`](../updater/README.md) — host-side self-update installer.
-- [`power-controller/README.md`](../power-controller/README.md) — host-side auto-shutdown
-  executor.
-- [`login-checker/README.md`](../login-checker/README.md) — optional presence beacon for
-  `power-controller`.
 
 ## For Claude Code
 

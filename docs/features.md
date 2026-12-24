@@ -134,25 +134,29 @@ to the live hostname.
 - Sign-in doesn't carry over: each hostname is a separate origin, so its storage and refresh
   cookie are its own.
 
-## Auto-Shutdown / Power Control
+## Usage reporting for server-up
 
-Streamio can track its own idle time and request that the host machine be powered off after N
-minutes of no activity — useful if you're running it on hardware you'd rather not leave on 24/7.
+Idle auto-stop, wake-on-request and host power-off are done by [server-up](https://github.com/jaupi-enrico/server-up),
+not by Streamio. Streamio's only job is to say honestly whether it is in use:
+`GET /internal/usage` (header `X-Usage-Secret`, value from `USAGE_SECRET`) returns server-up's native
+`serverup` format:
 
-Because the app runs inside Docker, it can't power off its own host directly. Instead:
+```json
+{ "inUse": true, "activeSessions": 2, "lastActivityAt": "2026-06-01T11:50:00.000Z" }
+```
 
-- The app tracks activity and exposes `GET /internal/power/status` (shared-secret gated), saying
-  whether a shutdown should happen and why (`idle` or `manual`).
-- A separate process, **[`power-controller/`](../power-controller/README.md)**, runs directly on
-  the host (not in Docker), polls that endpoint, and is the only thing that actually runs the
-  poweroff command. It supports Linux/Windows/macOS and a `DRY_RUN` mode for safe testing.
-- Optionally, **[`login-checker/`](../login-checker/README.md)** runs only while a desktop
-  session is logged in, so `power-controller` can skip an idle-triggered shutdown while someone
-  is physically using the machine (manual/admin-triggered shutdowns are never gated by this).
+- `inUse` is true while a player fetched HLS data in the last 90 s, a watch-party socket is open,
+  an encode is running or queued, or an admin upload chunk arrived in the last 2 min.
+- `lastActivityAt` is the last real request. Health checks, metrics scrapes, update/sync polls and
+  this endpoint itself are excluded, so polling never keeps the server awake.
+- `USAGE_SECRET` unset → 503; wrong secret → 401. server-up reads any non-200 as "unknown", which
+  never counts as idle. State is in memory, so a restart starts with no activity.
 
-Admins configure the enabled state, idle threshold, and minimum uptime (so a Wake-on-LAN boot
-isn't shut back down instantly) under `/api/settings/power`. See the linked READMEs for full
-setup instructions, and `POWER_CONTROLLER_SECRET` in [Configuration](configuration.md).
+Setup in server-up (service page → Power): usage URL `http://streamio:8080/internal/usage` (a
+Docker/LAN address, not loopback), format `serverup`, header `X-Usage-Secret`, secret variable
+`USAGE_SECRET` (it must be in server-up's `USAGE_SECRET_ENVS`, api and worker). Streamio is safe to
+stop and start: data lives on volumes and its Compose project starts together. Disable any old
+`streamio-power-controller.service` on the host.
 
 ## Watch parties (rooms)
 

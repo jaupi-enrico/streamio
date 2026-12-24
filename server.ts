@@ -13,7 +13,7 @@ import { createFollowRouter } from "./routes/follow.router.js";
 import { createShareRouter } from "./routes/share.router.js";
 import { createSettingsRouter } from "./routes/settings.router.js";
 import { createSyncRouter } from "./routes/sync.router.js";
-import { createPowerRouter } from "./routes/power.router.js";
+import { createUsageRouter } from "./routes/usage.router.js";
 import { createPlaylistRouter } from "./routes/playlist.router.js";
 import { createRoomRouter } from "./routes/room.router.js";
 import { createVersionRouter } from "./routes/version.router.js";
@@ -29,7 +29,7 @@ import { Database } from "./database/db.js";
 import { Redis } from "./database/redis.js";
 import { SyncService } from "./services/sync.service.js";
 import { SettingsService } from "./services/settings.service.js";
-import { IdleShutdownService } from "./services/idle-shutdown.service.js";
+import { UsageService } from "./services/usage.service.js";
 import { RoomService } from "./services/room.service.js";
 import { RoomHub } from "./services/room-socket.service.js";
 import { ensureApkDir } from "./services/apk-storage.js";
@@ -43,13 +43,14 @@ import path from "node:path";
 import http from "node:http";
 import { WebSocketServer } from "ws";
 
-// Paths excluded from idle-activity tracking: these are polled on a fixed
-// interval by infrastructure (a health check in front of the app, the
-// power-controller) or by peer servers, not by an actual user, so counting
+// Paths excluded from activity tracking: these are polled on a fixed
+// interval by infrastructure (a health check in front of the app, server-up's
+// usage poll) or by peer servers, not by an actual user, so counting
 // them would mean the server never looks idle.
 const ACTIVITY_EXCLUDED_PATHS = [
   "/health",
-  "/internal/power/status",
+  "/probe",
+  "/internal/usage",
   "/internal/update/status",
   "/api/sync/export",
   // A Prometheus scrape every 15s would otherwise count as someone being here.
@@ -63,7 +64,7 @@ export class WebServer {
   private platformHandler: WebPlatformHandler;
   private syncService: SyncService;
   private transcodeService: TranscodeService;
-  private idleShutdownService: IdleShutdownService;
+  private usageService: UsageService;
   private updateService: UpdateService;
   private roomService: RoomService;
   private roomHub: RoomHub;
@@ -91,10 +92,13 @@ export class WebServer {
     this.syncService = new SyncService(this.db, this.redis);
     this.transcodeService = new TranscodeService(this.db);
     const settingsService = new SettingsService(this.db);
-    this.idleShutdownService = new IdleShutdownService(this.redis, settingsService);
     this.updateService = new UpdateService(this.db, this.redis, settingsService);
     this.roomService = new RoomService(this.db);
     this.roomHub = new RoomHub(this.roomService);
+    this.usageService = new UsageService({
+      roomConnections: () => this.roomHub.connectionCount(),
+      transcodeBusy: () => this.transcodeService.isBusy(),
+    });
     // Fails loudly at boot if the uploads volume isn't mounted, rather than
     // on an admin's first APK upload.
     ensureApkDir();
@@ -136,9 +140,12 @@ export class WebServer {
     this.app.use(createClientVersionGate(settingsService));
     this.app.use((req, _res, next) => {
       if (!ACTIVITY_EXCLUDED_PATHS.includes(req.path)) {
-        this.idleShutdownService.recordActivity().catch((err) => {
-          console.error("Failed to record activity:", err);
-        });
+        this.usageService.recordActivity();
+        if (req.path.startsWith("/api/local-media/")) {
+          this.usageService.recordPlayback(`${req.ip}|${req.get("user-agent") ?? ""}`);
+        } else if (req.path.startsWith("/api/admin/local-provider/uploads")) {
+          this.usageService.recordUpload();
+        }
       }
       next();
     });
@@ -236,15 +243,18 @@ export class WebServer {
     );
     this.app.use("/",              createPublicRouter(this.redis, this.platformHandler));
     this.app.use("/health",        createHealthRouter());
+    // Reachability probe for off-site pages ("is this install online?"). Same
+    // answer the redirect front end gives; CORS is already open app-wide.
+    this.app.get("/probe", (_req, res) => { res.json({ online: true }); });
     this.app.use("/api/version",   createVersionRouter(this.db, this.redis));
     this.app.use("/api/auth",      createAuthRouter(this.db, this.redis));
     this.app.use("/api/account",   createAccountRouter(this.db, this.redis, this.roomService, this.roomHub, this.platformHandler));
     this.app.use("/api/social",    createFollowRouter(this.db, this.redis));
     this.app.use("/api/social",    createShareRouter(this.db, this.redis));
-    this.app.use("/api/settings",  createSettingsRouter(this.db, this.redis, this.idleShutdownService, this.updateService, this.platformHandler));
+    this.app.use("/api/settings",  createSettingsRouter(this.db, this.redis, this.updateService, this.platformHandler));
     this.app.use("/api/admin/local-provider", createLocalProviderRouter(this.db, this.redis, this.transcodeService, this.platformHandler));
     this.app.use("/api/sync",      createSyncRouter(this.db, this.redis));
-    this.app.use("/internal/power", createPowerRouter(this.idleShutdownService));
+    this.app.use("/internal/usage", createUsageRouter(this.usageService));
     this.app.use("/internal/metrics", createMetricsRouter());
     this.app.use("/internal/update", createUpdateRouter(this.updateService));
     this.app.use("/api/rooms",     createRoomRouter(this.roomService, this.roomHub, this.redis));

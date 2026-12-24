@@ -15,14 +15,12 @@ import type { Redis } from "../database/redis.js";
 import { APK_DIR, APK_PATH } from "../services/apk-storage.js";
 import { appBaseUrl } from "../version.js";
 import type { Database } from "../database/db.js";
-import type { IdleShutdownService } from "../services/idle-shutdown.service.js";
 import type { UpdateService } from "../services/update.service.js";
 import type { WebPlatformHandler } from "../PlatformHandler.js";
 
 export function createSettingsRouter(
   db: Database,
   redis: Redis,
-  idleShutdownService: IdleShutdownService,
   updateService: UpdateService,
   platformHandler: WebPlatformHandler,
 ): Router {
@@ -152,41 +150,6 @@ export function createSettingsRouter(
       intervalMinutes: interval_minutes,
     });
     res.json(settings);
-  });
-
-  // ── Power / auto-shutdown ──────────────────────────────────
-
-  router.get("/power", async (_req: Request, res: Response) => {
-    const settings = await service.getPowerSettings();
-    res.json(settings);
-  });
-
-  router.put("/power", async (req: Request, res: Response) => {
-    const { enabled, idle_minutes, min_uptime_minutes } = req.body;
-    const settings = await service.setPowerSettings({
-      enabled,
-      idleMinutes: idle_minutes,
-      minUptimeMinutes: min_uptime_minutes,
-    });
-    res.json(settings);
-  });
-
-  router.get("/power/status", async (_req: Request, res: Response) => {
-    const status = await idleShutdownService.getStatus();
-    res.json(status);
-  });
-
-  // Requests a shutdown — the app itself can't power off the host (it runs
-  // in a container), it only flags the request for the host-side
-  // power-controller to pick up and act on.
-  router.post("/power/shutdown", async (req: Request, res: Response) => {
-    await idleShutdownService.requestManualShutdown(req.user!.email);
-    res.json({ message: "Shutdown requested." });
-  });
-
-  router.post("/power/shutdown/cancel", async (_req: Request, res: Response) => {
-    await idleShutdownService.cancelManualShutdown();
-    res.json({ message: "Shutdown request cancelled." });
   });
 
   // ── Client version policy ──────────────────────────────────

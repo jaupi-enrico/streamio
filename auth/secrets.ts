@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 /**
  * Constant-time comparison for the shared secrets that authenticate the
- * host-side callers (`power-controller/`, `updater/`) and peer installs
+ * host-side callers (`updater/`, server-up's usage poll) and peer installs
  * (`/api/sync`).
  *
  * `a !== b` on a string returns as soon as two bytes differ, which leaks a
