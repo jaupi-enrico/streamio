@@ -4,12 +4,13 @@
  * account page's stylesheet, so it shares that scope.
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import { IconAlert, IconRadio } from "../../components/icons/icons";
 import { AppLink } from "../../components/layout/AppLink";
 import { TopNav } from "../../components/layout/TopNav";
 import { useStatusToast } from "../../components/ui/Toast";
 import { useAdminAccess } from "../../hooks/useAdminAccess";
+import { BackupIssues, type IssueFilter } from "./BackupIssues";
 import { usePageScope } from "../../hooks/usePageScope";
 import { api } from "../../lib/auth";
 import { pageHref } from "../../lib/pages";
@@ -32,6 +33,8 @@ interface CaptureState {
 interface BackupStatus {
   matched: number;
   unmatched: number;
+  weak: number;
+  manual: number;
   snapshots: number;
   missing: number;
   capture: CaptureState | null;
@@ -52,12 +55,15 @@ function BackupControl({
   provider,
   candidates,
   onChange,
+  onMessage,
 }: {
   provider: AdminProvider;
   candidates: AdminProvider[];
   onChange: (slug: string, backup: string | null) => void;
+  onMessage: (text: string, kind?: "success" | "error") => void;
 }): JSX.Element {
   const { t } = useT();
+  const [issues, setIssues] = useState<IssueFilter | null>(null);
   const status = useQuery<BackupStatus>({
     queryKey: ["admin-provider-backup", provider.name, provider.backup ?? null],
     queryFn: () => api<BackupStatus>(`/api/settings/providers/${provider.name}/backup/status`),
@@ -99,10 +105,20 @@ function BackupControl({
       {provider.backup && d ? (
         <>
           <div className="pv-stats">
-            <span className="pv-stat"><b>{d.matched}</b> matched</span>
-            <span className={`pv-stat${d.unmatched ? " warn" : ""}`}><b>{d.unmatched}</b> not found</span>
-            <span className="pv-stat"><b>{d.snapshots}</b> remembered</span>
+            <span className="pv-stat"><b>{d.matched}</b> {t("adminProviders.stat.matched")}</span>
+            <button className={`pv-stat${d.unmatched ? " warn" : ""}`} onClick={() => setIssues("unmatched")}><b>{d.unmatched}</b> {t("adminProviders.stat.notFound")}</button>
+            <button className={`pv-stat${d.weak ? " warn" : ""}`} onClick={() => setIssues("weak")}><b>{d.weak}</b> {t("adminProviders.stat.weak")}</button>
+            <button className="pv-stat" onClick={() => setIssues("manual")}><b>{d.manual}</b> {t("adminProviders.stat.manual")}</button>
+            <span className="pv-stat"><b>{d.snapshots}</b> {t("adminProviders.stat.remembered")}</span>
           </div>
+          <div className="pv-capture">
+            <button className="btn btn-secondary btn-sm" data-issues-slug={provider.name} onClick={() => setIssues(d.unmatched ? "unmatched" : d.weak ? "weak" : "unresolved")}>
+              {t("adminProviders.issues.open")}
+            </button>
+          </div>
+          {issues && provider.backup ? (
+            <BackupIssues slug={provider.name} backup={provider.backup} initialFilter={issues} onClose={() => setIssues(null)} onMessage={onMessage} />
+          ) : null}
           <div className="pv-help">
             {cap?.running
               ? t("adminProviders.captureRunning", { done: cap.done, total: cap.total, failed: cap.failed })
@@ -252,7 +268,7 @@ export default function AdminProvidersPage(): JSX.Element {
                       {t("adminProviders.clearCache")}
                     </button>
                   </div>
-                  {self ? <BackupControl provider={self} candidates={list} onChange={(slug, backup) => void setBackup(slug, backup)} /> : null}
+                  {self ? <BackupControl provider={self} candidates={list} onChange={(slug, backup) => void setBackup(slug, backup)} onMessage={show} /> : null}
                 </div>
               );
             })}

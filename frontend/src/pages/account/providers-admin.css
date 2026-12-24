@@ -45,3 +45,30 @@
 @media (max-width: 640px) {
   .pv-family-head, .pv-variant, .pv-library { padding-left: 16px; padding-right: 16px; }
 }
+
+/* Fix inconsistencies modal */
+button.pv-stat { border: 0; cursor: pointer; font: inherit; font-size: 0.78rem; }
+button.pv-stat:hover { background: var(--surface3); }
+.pv-issues { max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.pv-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.pv-tab { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 0.8rem; cursor: pointer; }
+.pv-tab.on { color: var(--text); border-color: var(--red); }
+.pv-issues input { width: 100%; background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.85rem; }
+.pv-issue-list, .pv-cands { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pv-issue { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.pv-issue-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pv-issue-row img, .pv-cand img, .pv-noimg { width: 40px; height: 58px; object-fit: cover; border-radius: 4px; background: var(--surface3); flex: none; }
+.pv-noimg { display: inline-block; }
+.pv-issue-body { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pv-issue-body small { color: var(--muted2); font-size: 0.75rem; }
+.pv-mapped { color: var(--muted) !important; }
+.pv-issue-actions { display: flex; gap: 6px; }
+.pv-pick { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.pv-pick-search { display: flex; gap: 8px; flex-wrap: wrap; }
+.pv-pick-search input { flex: 1 1 200px; width: auto; }
+.pv-cand { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; cursor: pointer; }
+.pv-cand:hover { border-color: var(--red); }
+.pv-cand-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pv-cand-body small { color: var(--muted2); font-size: 0.75rem; }
+.pv-score { font-size: 0.78rem; font-weight: 700; color: #46d369; }
+.pv-pager { display: flex; align-items: center; justify-content: center; gap: 12px; }

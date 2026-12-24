@@ -1,4 +1,4 @@
-import { FallbackConfigError } from "../services/provider-fallback.service.js";
+import { FallbackConfigError, type IssueFilter } from "../services/provider-fallback.service.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -336,6 +336,92 @@ export function createSettingsRouter(
       active: platformHandler.fallback.backupFor(slug) !== null,
       ...(await platformHandler.fallback.status(slug)),
     });
+  });
+
+  // Fixing inconsistencies: list titles whose stand-in needs a look, search
+  // the backup, pin or reset a match by hand.
+  const param = (v: string | string[] | undefined): string => (Array.isArray(v) ? v[0]! : (v ?? ""));
+  const fallbackErr = (res: Response, err: unknown): void => {
+    if (err instanceof FallbackConfigError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    throw err;
+  };
+
+  router.get("/providers/:slug/backup/issues", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    const filter = String(req.query.filter ?? "unmatched") as IssueFilter;
+    try {
+      res.json(
+        await platformHandler.fallback.listIssues(slug, {
+          filter,
+          page: Number(req.query.page) || 1,
+          q: typeof req.query.q === "string" ? req.query.q : "",
+        }),
+      );
+    } catch (err) {
+      fallbackErr(res, err);
+    }
+  });
+
+  router.get("/providers/:slug/backup/search", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    try {
+      const results = await platformHandler.fallback.searchBackup(
+        slug,
+        typeof req.query.q === "string" ? req.query.q : "",
+        typeof req.query.showId === "string" ? req.query.showId : undefined,
+      );
+      res.json({ results });
+    } catch (err) {
+      fallbackErr(res, err);
+    }
+  });
+
+  router.put("/providers/:slug/backup/map", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    const { showId, backupShowId } = req.body ?? {};
+    if (typeof showId !== "string" || !showId) {
+      res.status(400).json({ error: "showId is required" });
+      return;
+    }
+    if (backupShowId !== null && typeof backupShowId !== "string") {
+      res.status(400).json({ error: "backupShowId must be a string or null" });
+      return;
+    }
+    try {
+      await platformHandler.fallback.setMapping(slug, showId, backupShowId || null);
+      res.json({ slug, showId, backupShowId: backupShowId || null });
+    } catch (err) {
+      fallbackErr(res, err);
+    }
+  });
+
+  router.delete("/providers/:slug/backup/map/:showId", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    try {
+      await platformHandler.fallback.clearMapping(slug, param(req.params.showId));
+      res.json({ slug, showId: param(req.params.showId) });
+    } catch (err) {
+      fallbackErr(res, err);
+    }
   });
 
   router.post("/providers/:slug/clear-cache", async (req: Request, res: Response) => {
