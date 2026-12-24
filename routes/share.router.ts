@@ -17,7 +17,7 @@ export function createShareRouter(db: Database, redis: Redis): Router {
 
   // Broad per-account backstop for the whole router; `shareLimiter` below
   // stays on the one route that sends something to another person.
-  router.use(requireAuth, apiLimiter(redis));
+  router.use(apiLimiter(redis), requireAuth);
 
   // ── POST /api/social/shares ────────────────────────────────
   router.post("/shares", shareLimiter(redis), async (req: Request, res: Response) => {

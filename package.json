@@ -46,8 +46,6 @@
   "devDependencies": {
     "@ffmpeg/ffmpeg": "0.12.10",
     "@ffmpeg/util": "0.12.1",
-    "@swc/cli": "^0.8.1",
-    "@swc/core": "^1.15.33",
     "@tanstack/react-query": "^5.103.2",
     "@types/express": "^5.0.6",
     "@types/hls.js": "^0.13.3",
@@ -64,7 +62,6 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-router": "^8.5.1",
-    "ts-node-dev": "^2.0.0",
     "tsc-alias": "^1.8.17",
     "typescript": "^6.0.3",
     "vite": "^8.4.6",
@@ -76,8 +73,10 @@
     "bcrypt": "^6.0.0",
     "cheerio": "^1.2.0",
     "cookie-parser": "^1.4.7",
+    "domutils": "file:vendor/domutils-compat",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
     "node-fetch": "^3.3.2",
@@ -91,5 +90,12 @@
     "tough-cookie": "^6.0.1",
     "undici": "^7.30.1",
     "ws": "^8.23.0"
+  },
+  "overrides": {
+    "domutils": "$domutils",
+    "parse5": "^8.1.1",
+    "css-what": "^8.1.0",
+    "zod": "^4.6.6",
+    "minimatch": "^11.0.8"
   }
 }

@@ -176,7 +176,7 @@ export function createAccountRouter(
   // than IP (see apiLimiter): a household behind one NAT must not share a
   // budget, and what is worth bounding here is one token enumerating or
   // hammering the library.
-  router.use(requireAuth, apiLimiter(redis));
+  router.use(apiLimiter(redis), requireAuth);
 
   // ── GET /api/account/me ───────────────────────────────────
   router.get("/me", async (req: Request, res: Response) => {

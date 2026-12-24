@@ -1,4 +1,4 @@
-# Multi-stage build: the toolchain (tsc, vite, react, swc, ffmpeg.wasm, ...) is
+# Multi-stage build: the toolchain (tsc, vite, react, ffmpeg.wasm, ...) is
 # needed only to *produce* dist/, so it stays in the build stage and never
 # reaches the image that runs.
 
@@ -7,6 +7,8 @@ FROM node:24-alpine AS build
 WORKDIR /app
 
 COPY package*.json ./
+# package.json links a local package (file:vendor/...), so npm ci needs it.
+COPY vendor ./vendor
 RUN npm ci
 
 COPY . .
@@ -17,6 +19,7 @@ FROM node:24-alpine AS deps
 WORKDIR /app
 
 COPY package*.json ./
+COPY vendor ./vendor
 # bcrypt ships prebuilt binaries; if a platform lacks one, node-gyp needs a
 # toolchain — it lives only in this stage, so it never reaches the final image.
 RUN apk add --no-cache python3 make g++ \
@@ -37,6 +40,8 @@ WORKDIR /app
 # directory: package.json (version.ts), database/migrations (migrator.ts) and
 # dist/ (compiled server + dist/frontend). Nothing else is needed.
 COPY package.json ./
+# node_modules/domutils is a symlink into it.
+COPY vendor ./vendor
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY database/migrations ./database/migrations

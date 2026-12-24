@@ -15,7 +15,7 @@ function readCode(req: Request): string {
 
 export function createRoomRouter(roomService: RoomService, roomHub: RoomHub, redis: Redis): Router {
   const router = Router();
-  router.use(requireAuth, apiLimiter(redis));
+  router.use(apiLimiter(redis), requireAuth);
 
   // ── POST /api/rooms ─────────────────────────────────────────
   router.post("/", async (req: Request, res: Response) => {

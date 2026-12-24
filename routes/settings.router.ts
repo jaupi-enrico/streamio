@@ -32,7 +32,8 @@ export function createSettingsRouter(
   // All settings routes are server-wide config — admin only. Admin means an
   // ADMIN_EMAILS address whose *verification* has been completed; see
   // createRequireAdmin.
-  router.use(requireAuth, createRequireAdmin(db), adminLimiter(redis));
+  // The limiter comes first: the admin check reads the database.
+  router.use(adminLimiter(redis), requireAuth, createRequireAdmin(db));
   router.use(auditMutations(audit, "settings"));
 
   // ── Audit log and metrics (read-only views for the admin page) ──

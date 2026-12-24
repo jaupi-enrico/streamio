@@ -6,6 +6,15 @@ import { ERROR_UNKNOWN_MESSAGE_TYPE, ERROR_NOT_LOADED, ERROR_IMPORT_FAILURE, } f
 let ffmpeg;
 const load = async ({ coreURL: _coreURL, wasmURL: _wasmURL, workerURL: _workerURL, }) => {
     const first = !ffmpeg;
+    // Local patch (keep it when updating @ffmpeg/ffmpeg): the core is executed
+    // as script, so only the blob: URL of this origin that download.ts builds is
+    // accepted, and the URL is rebuilt on our own prefix. The CDN fallback used
+    // when no coreURL is given is refused too.
+    const prefix = `blob:${self.location.origin}/`;
+    if (!_coreURL || !_coreURL.startsWith(prefix)) {
+        throw ERROR_IMPORT_FAILURE;
+    }
+    _coreURL = "blob:" + self.location.origin + "/" + encodeURIComponent(_coreURL.slice(prefix.length));
     try {
         if (!_coreURL)
             _coreURL = CORE_URL;
