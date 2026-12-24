@@ -125,7 +125,8 @@ export function createLocalProviderRouter(
   const router = Router();
 
   // Server-wide admin-only management, same gate as settings.router.ts.
-  router.use(requireAuth, createRequireAdmin(db), adminLimiter(redis));
+  // The limiter comes first: the admin check reads the database.
+  router.use(adminLimiter(redis), requireAuth, createRequireAdmin(db));
   // Upload plumbing (opening a session, every 8MB chunk, cancelling) is noise;
   // the decision that matters is the "complete" that puts a file in the library.
   router.use(auditMutations(new AuditService(db), "library", /^\/uploads(\/:id\/chunk)?$|^\/uploads\/:id$/));

@@ -18,7 +18,7 @@ export function createFollowRouter(db: Database, redis: Redis): Router {
   // Every route below is authenticated, so the limiter keys by account.
   // It is a backstop against scripted traversal of the follow graph — a
   // person clicking through profiles never comes near it.
-  router.use(requireAuth, apiLimiter(redis));
+  router.use(apiLimiter(redis), requireAuth);
 
   // ── GET /api/social/users/search ──────────────────────────
   router.get("/users/search", async (req: Request, res: Response) => {

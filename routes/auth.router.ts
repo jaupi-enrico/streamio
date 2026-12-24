@@ -606,7 +606,7 @@ export function createAuthRouter(db: Database, redis: Redis): Router {
   // The phone half: a signed-in browser binding its own account to the code on
   // the television. requireAuth is the entire security model of the approval
   // step — whoever is signed in here is the account the TV receives.
-  router.post("/device/claim", requireAuth, deviceClaimLimiter(redis), async (req: Request, res: Response) => {
+  router.post("/device/claim", deviceClaimLimiter(redis), requireAuth, async (req: Request, res: Response) => {
     const rawCode = req.body?.user_code;
     if (typeof rawCode !== "string" || !rawCode.trim()) {
       res.status(400).json({ error: "user_code is required." });

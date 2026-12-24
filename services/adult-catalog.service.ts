@@ -50,7 +50,7 @@ export class AdultCatalogService {
         .listAdultIds()
         .then((ids) => new Set(ids))
         .catch((e) => {
-          console.error(`adult-catalog: listAdultIds failed for "${providerName}":`, e);
+          console.error('adult-catalog: listAdultIds failed for "%s":', providerName, e);
           return new Set<string>();
         })
         .finally(() => this.inFlight.delete(providerName));

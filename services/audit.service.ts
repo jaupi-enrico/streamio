@@ -70,7 +70,7 @@ export class AuditService {
         [id, email, action, target?.type ?? null, target?.id ?? null, ip, meta ? JSON.stringify(redact(meta)) : null],
       );
     } catch (err) {
-      console.error(`[audit] could not record "${action}":`, err instanceof Error ? err.message : err);
+      console.error('[audit] could not record "%s":', action, err instanceof Error ? err.message : err);
     }
   }
 

@@ -1,6 +1,8 @@
-import type { Request, RequestHandler, Response, NextFunction } from "express";
+import type { Request, RequestHandler } from "express";
+import { rateLimit, ipKeyGenerator, type RateLimitInfo, type Store } from "express-rate-limit";
 import type { Redis as RedisClient } from "../database/redis.js";
 import { hashRefreshToken } from "./jwt.js";
+import { tokenUserId } from "./middleware.js";
 
 interface RateLimitOptions {
   /** Redis client instance */
@@ -18,57 +20,72 @@ interface RateLimitOptions {
 }
 
 /**
+ * A `express-rate-limit` store over `Redis.incrementWindow`.
+ *
+ * A true fixed window: the budget resets `windowSeconds` after the window's
+ * first request. The counter used to be rewritten with a fresh TTL on every
+ * hit, so the window slid forward forever under steady traffic and `max` became
+ * a lifetime budget for any caller that never paused a full window — a
+ * Chromecast streaming HLS through `/api/cast-proxy` hit 6000 about three hours
+ * in and got 429s on segments, which the receiver reports as a fatal error 301.
+ */
+function windowStore(redis: RedisClient, prefix: string, windowSeconds: number): Store {
+  const keyOf = (key: string) => `${prefix}:${key}`;
+
+  return {
+    localKeys: false,
+    prefix:    `${prefix}:`,
+    async increment(key) {
+      const { count, ttl } = await redis.incrementWindow(keyOf(key), windowSeconds);
+      return { totalHits: count, resetTime: new Date(Date.now() + Math.max(1, ttl) * 1000) };
+    },
+    // Only reached through the skip-failed/successful-requests options, which
+    // nothing here turns on: a budget is never given back.
+    async decrement() {},
+    async resetKey(key) {
+      await redis.del(keyOf(key));
+    },
+  };
+}
+
+/**
  * Returns an Express middleware that rate-limits requests using Redis.
  *
- * A true fixed window (`Redis.incrementWindow`): the budget resets
- * `windowSeconds` after the window's first request. It used to rewrite the
- * counter with a fresh TTL on every hit, so the window slid forward forever
- * under steady traffic and `max` became a lifetime budget for any caller that
- * never paused a full window — a Chromecast streaming HLS through
- * `/api/cast-proxy` hit 6000 about three hours in and got 429s on segments,
- * which the receiver reports as a fatal error 301.
+ * Built on `express-rate-limit` so that static analysis (CodeQL's
+ * js/missing-rate-limiting) can see that a route is limited.
  */
 export function redisRateLimit(opts: RateLimitOptions) {
   const keyFn = opts.keyFn ?? ipKey;
 
-  return async (req: Request, res: Response, next: NextFunction) => {
-    if (opts.skip?.(req)) return next();
-
-    const identifier = keyFn(req);
-    const key = `${opts.prefix}:${identifier}`;
-
-    try {
-      const { count, ttl } = await opts.redis.incrementWindow(key, opts.windowSeconds);
-      const retryAfter = Math.max(1, ttl);
-
-      // block
-      if (count > opts.max) {
-        // Once per window, not per refused request: a 429 is otherwise
-        // invisible in the logs, and on the media proxy it surfaces only as an
-        // opaque player error on the client.
-        if (count === opts.max + 1) {
-          console.warn(`[RateLimit] ${opts.prefix} exhausted (${opts.max}/${opts.windowSeconds}s) for ${identifier}, resets in ${retryAfter}s`);
-        }
-        res.setHeader("Retry-After", String(retryAfter));
-        res.status(429).json({
-          error: "Too Many Requests",
-          message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
-        });
-        return;
+  return rateLimit({
+    windowMs:         opts.windowSeconds * 1000,
+    limit:            opts.max,
+    store:            windowStore(opts.redis, opts.prefix, opts.windowSeconds),
+    keyGenerator:     (req) => keyFn(req),
+    skip:             (req) => opts.skip?.(req) ?? false,
+    // A Redis outage must not take the site down with it: fail open.
+    passOnStoreError: true,
+    legacyHeaders:    true,  // X-RateLimit-*, and Retry-After on a 429
+    standardHeaders:  false,
+    // Some routes sit behind the same budget twice (router-wide and per route)
+    // and are charged twice; that is intended, not a misconfiguration.
+    validate:         { singleCount: false },
+    handler: (req, res) => {
+      const { resetTime, used, limit, key } = (req as Request & { rateLimit: RateLimitInfo & { key: string } }).rateLimit;
+      const retryAfter = Math.max(1, Math.ceil(((resetTime?.getTime() ?? 0) - Date.now()) / 1000));
+      // Once per window, not per refused request: a 429 is otherwise invisible
+      // in the logs, and on the media proxy it surfaces only as an opaque
+      // player error on the client.
+      if (used === limit + 1) {
+        console.warn("[RateLimit] %s exhausted (%d/%ds) for %s, resets in %ds",
+          opts.prefix, opts.max, opts.windowSeconds, key, retryAfter);
       }
-
-      res.setHeader("X-RateLimit-Limit", String(opts.max));
-      res.setHeader(
-        "X-RateLimit-Remaining",
-        String(Math.max(0, opts.max - count))
-      );
-
-      next();
-    } catch (err) {
-      console.error("[RateLimit] Redis error, failing open:", err);
-      next();
-    }
-  };
+      res.status(429).json({
+        error: "Too Many Requests",
+        message: `Rate limit exceeded. Try again in ${retryAfter} seconds.`,
+      });
+    },
+  });
 }
 
 // ── Pre-configured limiters ───────────────────────────────────────────────────
@@ -136,7 +153,10 @@ export function trustProxySetting(): boolean | number | string {
  * gone, in which case one shared bucket is the conservative answer.
  */
 function ipKey(req: Request): string {
-  return req.ip ?? req.socket.remoteAddress ?? "unknown";
+  const ip = req.ip ?? req.socket.remoteAddress;
+  // An IPv6 client is handed a whole block and can pick a new address per
+  // request, so the budget is charged to the block, not the address.
+  return ip ? ipKeyGenerator(ip) : "unknown";
 }
 
 /**
@@ -262,7 +282,8 @@ export function shareLimiter(redis: RedisClient) {
  * per-IP budget genuinely belongs.
  */
 function userOrIpKey(req: Request): string {
-  if (req.user?.sub) return `u:${req.user.sub}`;
+  const sub = req.user?.sub ?? tokenUserId(req);
+  if (sub) return `u:${sub}`;
 
   return `ip:${ipKey(req)}`;
 }

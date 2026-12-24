@@ -20,6 +20,20 @@ function extractToken(req: Request): string | null {
 }
 
 /**
+ * The account a request's access token belongs to, or null. For rate limiters,
+ * which run *before* requireAuth and still want to charge the account.
+ */
+export function tokenUserId(req: Request): string | null {
+  const token = extractToken(req);
+  if (!token) return null;
+  try {
+    return verifyAccessToken(token).sub;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Requires a valid JWT. Returns 401 if missing or invalid.
  */
 export function requireAuth(req: Request, res: Response, next: NextFunction) {

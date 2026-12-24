@@ -28,7 +28,7 @@ export function createPlaylistRouter(db: Database, redis: Redis): Router {
   const router = Router();
   const service = new PlaylistService(db);
 
-  router.use(requireAuth, apiLimiter(redis));
+  router.use(apiLimiter(redis), requireAuth);
 
   // The id in the path is checked once, here, so no handler ever hands a
   // malformed value to a `uuid` column (which would be a 500, not a 404).

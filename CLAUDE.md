@@ -109,12 +109,23 @@ target tag, `docker compose build streamio`, `up -d`, waits for `/health`, `POST
 /internal/update/finish`. Building before stopping keeps downtime to the swap; failure rolls back
 and is recorded in `update_history`. See `updater/README.md`.
 
+### `vendor/domutils-compat` and dependency pins
+
+cheerio (used only by `core/providers/custom/`, so it looks unused to a tracked-file search) pins a
+css-select that needs domutils 3's exports, and the security fixes exist only in domutils 4. The
+shim is domutils 4 plus the six guards it dropped; `package.json` overrides `domutils` with it.
+Delete it once cheerio depends on domutils >= 4.1.0. The other `overrides` entries are security
+pins too.
+
+`frontend/public/vendor/ffmpeg/worker.js` carries a local check that `coreURL` is a `blob:` URL of
+this origin; re-apply it when updating `@ffmpeg/ffmpeg`.
+
 ### Docker
 
 `docker-compose.yml`: `streamio` (this app), `db` (Postgres 18), `redis`. Dockerfile is
 **multi-stage**: a `build` stage runs `npm ci && npm run build`, a `deps` stage installs
 production-only `node_modules`, and the runtime image gets just `package.json`, those modules,
-`dist/` and `database/migrations/` (+ ffmpeg) — everything read at runtime resolves from `cwd`
+`dist/`, `database/migrations/` and `vendor/` (+ ffmpeg) — everything read at runtime resolves from `cwd`
 (`migrator.ts`, `version.ts`, `frontend-app.ts`), so anything else added to that list must be
 `COPY`'d explicitly. A build-only package belongs in `devDependencies` (`hls.js` is bundled by
 vite, so it is one); `playwright` stays a runtime dependency because a `custom/` extractor imports
