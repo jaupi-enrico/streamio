@@ -345,6 +345,11 @@ export class TranscodeService {
     return this.current?.fileId === fileId || this.queue.some((j) => j.fileId === fileId);
   }
 
+  /** An encode is running or waiting (reported to server-up as "in use"). */
+  isBusy(): boolean {
+    return this.current !== null || this.queue.length > 0;
+  }
+
   getQueue(): QueueSnapshot {
     return {
       running: this.current

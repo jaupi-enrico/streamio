@@ -92,8 +92,8 @@ Business logic behind the account/social/sync routers, separate from the content
 - **`room.service.ts`** — watch-party CRUD/membership and shared playback state (Postgres:
   `rooms` + `room_members`), used by `room.router.ts`. `room-socket.service.ts` (`RoomHub`) is
   the realtime counterpart — see [Watch parties (rooms)](#watch-parties-rooms) below.
-- **`idle-shutdown.service.ts`** — tracks whether the server looks idle. See
-  [Auto-Shutdown / Power Control](features.md#auto-shutdown--power-control).
+- **`usage.service.ts`** — reports whether the server is in use (streams, watch parties, encodes,
+  uploads) to server-up. See [Usage reporting](features.md#usage-reporting-for-server-up).
 - **`adult.service.ts`**, **`adult-filter.service.ts`** — the 18+ gate. See
   [18+ content](#18-content) below.
 

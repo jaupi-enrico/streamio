@@ -159,8 +159,7 @@ Defaults come from `CLIENT_LATEST_VERSION` / `CLIENT_MIN_VERSION` / `CLIENT_DOWN
 ### Why there's a second process
 
 The app runs in Docker. Installing an update means checking out a new tag and rebuilding the very
-image the app is running from — it cannot do that to itself. So the work is split, exactly like
-[`power-controller/`](../power-controller/README.md):
+image the app is running from — it cannot do that to itself. So the work is split, so:
 
 - **The app decides.** It compares the latest GitHub release against its own version and flags
   whether an update should happen. It has no git or Docker privileges.

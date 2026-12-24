@@ -1,6 +1,6 @@
 /**
- * Server settings — the admin-only tab, split into sections (overview, updates, access, sync, power): build info, updates, the app version
- * policy, cross-server sync, hosting points and power.
+ * Server settings — the admin-only tab, split into sections (overview, updates, access, sync): build info, updates, the app version
+ * policy, cross-server sync, hosting points.
  *
  * Nothing here is reachable without an admin probe having answered "yes"
  * (useAdminAccess); the server gates every one of these endpoints regardless.
@@ -18,7 +18,6 @@ import { RegistrationCard } from "./RegistrationCard";
 import type {
   ClientVersionSettings,
   HostingPoint,
-  PowerStatus,
   UpdateHistoryRow,
   UpdateStatus,
   VersionInfo,
@@ -28,14 +27,13 @@ type Toast = (msg: string, type?: "success" | "error") => void;
 
 const UPDATE_HISTORY_VISIBLE = 3;
 
-type SectionId = "overview" | "releases" | "access" | "sync" | "power";
+type SectionId = "overview" | "releases" | "access" | "sync";
 
 const SECTIONS: { id: SectionId; label: string; sub: string }[] = [
   { id: "overview", label: "admin.srv.overview", sub: "admin.srv.overviewSub" },
   { id: "releases", label: "admin.srv.updates", sub: "admin.srv.updatesSub" },
   { id: "access", label: "admin.srv.access", sub: "admin.srv.accessSub" },
   { id: "sync", label: "admin.srv.sync", sub: "admin.srv.syncSub" },
-  { id: "power", label: "admin.srv.power", sub: "admin.srv.powerSub" },
 ];
 
 const SECTION_KEY = "streamio.admin.section";
@@ -110,7 +108,6 @@ export function AdminTab({ toast }: { toast: Toast }): JSX.Element {
           <HostingPointsCard toast={toast} />
         </>
       )}
-      {section === "power" && <PowerCard toast={toast} />}
     </>
   );
 }
@@ -991,202 +988,4 @@ function HostingPointsCard({ toast }: { toast: Toast }): JSX.Element {
       </Modal>
     </div>
   );
-}
-
-// ── Power ──
-
-function PowerCard({ toast }: { toast: Toast }): JSX.Element {
-  useT();
-  const [enabled, setEnabled] = useState(false);
-  const [idleMinutes, setIdleMinutes] = useState("");
-  const [minUptime, setMinUptime] = useState("");
-  const [status, setStatus] = useState<PowerStatus | "error" | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmText, setConfirmText] = useState("");
-  const [requesting, setRequesting] = useState(false);
-
-  const loadStatus = useCallback(async () => {
-    try {
-      setStatus(await api<PowerStatus>("/api/settings/power/status"));
-    } catch {
-      setStatus("error");
-    }
-  }, []);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const s = await api<{ enabled: boolean; idleMinutes: number; minUptimeMinutes: number }>("/api/settings/power");
-        setEnabled(!!s.enabled);
-        setIdleMinutes(String(s.idleMinutes));
-        setMinUptime(String(s.minUptimeMinutes));
-      } catch (err) {
-        toast((err as Error).message, "error");
-      }
-    })();
-    void loadStatus();
-  }, [loadStatus, toast]);
-
-  async function save(): Promise<void> {
-    const idle = parseInt(idleMinutes, 10);
-    const uptime = parseInt(minUptime, 10);
-    if (isNaN(idle) || idle < 0) return toast(t("admin.srv.pw.idleErr"), "error");
-    if (isNaN(uptime) || uptime < 0) return toast(t("admin.srv.pw.uptimeErr"), "error");
-    try {
-      await api("/api/settings/power", {
-        method: "PUT",
-        body: { enabled, idle_minutes: idle, min_uptime_minutes: uptime },
-      });
-      toast(t("admin.srv.pw.saved"));
-      void loadStatus();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  }
-
-  async function shutdown(): Promise<void> {
-    setRequesting(true);
-    try {
-      await api("/api/settings/power/shutdown", { method: "POST" });
-      toast(t("admin.srv.pw.requested"));
-      setConfirming(false);
-      void loadStatus();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    } finally {
-      setRequesting(false);
-    }
-  }
-
-  async function cancelShutdown(): Promise<void> {
-    try {
-      await api("/api/settings/power/shutdown/cancel", { method: "POST" });
-      toast(t("admin.srv.pw.cancelled"));
-      void loadStatus();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  }
-
-  // A shutdown "request" is just a flag the app sets — the app runs in Docker
-  // and can't power off the host itself. A host-side process polls for that
-  // flag, on up to a ~30s delay, so the UI reflects "requested" rather than an
-  // immediate state change.
-  const pending = status !== null && status !== "error" && status.shouldShutdown && status.reason === "manual";
-
-  return (
-    <>
-      <div className="card">
-        <div className="card-title">{t("admin.srv.pw.autoTitle")}</div>
-        <div className="section-sub" style={{ marginBottom: 12 }}>
-          {t("admin.srv.pw.autoDesc")}
-        </div>
-        <div className="form-grid">
-          <div className="field">
-            <label className="field-label">{t("admin.srv.status")}</label>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-              <input type="checkbox" id="powerEnabledToggle" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-              <span id="powerEnabledLabel" style={{ fontSize: "0.9rem" }}>{enabled ? t("admin.srv.enabled") : t("admin.srv.disabled")}</span>
-            </label>
-          </div>
-          <div className="field">
-            <label className="field-label">{t("admin.srv.pw.idle")}</label>
-            <input
-              className="field-input"
-              type="number"
-              min="0"
-              step="1"
-              id="powerIdleMinutesInput"
-              value={idleMinutes}
-              onChange={(e) => setIdleMinutes(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label className="field-label">{t("admin.srv.pw.minUptime")}</label>
-            <input
-              className="field-input"
-              type="number"
-              min="0"
-              step="1"
-              id="powerMinUptimeInput"
-              value={minUptime}
-              onChange={(e) => setMinUptime(e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="form-actions">
-          <button className="btn btn-primary" id="savePowerSettingsBtn" onClick={() => void save()}>
-            {t("admin.srv.save")}
-          </button>
-        </div>
-      </div>
-
-      <div className="danger-card">
-        <div className="danger-title">{t("admin.srv.pw.title")}</div>
-        <div className="danger-desc" id="powerStatusDesc">{powerStatusText(status)}</div>
-        <div className="form-actions">
-          {!pending && (
-            <button
-              className="btn btn-danger"
-              id="shutdownServerBtn"
-              onClick={() => {
-                setConfirmText("");
-                setConfirming(true);
-              }}
-            >
-              {t("admin.srv.pw.shutdown")}
-            </button>
-          )}
-          {pending && (
-            <button className="btn btn-ghost" id="cancelPendingShutdownBtn" onClick={() => void cancelShutdown()}>
-              {t("admin.srv.pw.cancelPending")}
-            </button>
-          )}
-        </div>
-      </div>
-
-      <Modal id="shutdownModal" open={confirming} onClose={() => setConfirming(false)}>
-        {confirming && (
-          <>
-            <div className="modal-title" style={{ color: "var(--red)" }}>
-              {t("admin.srv.pw.shutdownQ")}
-            </div>
-            <div className="modal-desc">{t("admin.srv.pw.shutdownDesc", { word: "SHUTDOWN" })}</div>
-            <div className="field">
-              <input
-                className="field-input"
-                type="text"
-                id="shutdownConfirmInput"
-                placeholder={t("admin.srv.pw.typeToConfirm", { word: "SHUTDOWN" })}
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-              />
-            </div>
-            <div className="modal-actions">
-              <button className="btn btn-ghost" id="cancelShutdownModalBtn" onClick={() => setConfirming(false)}>
-                {t("common.cancel")}
-              </button>
-              <button
-                className="btn btn-danger"
-                id="confirmShutdownBtn"
-                disabled={confirmText !== "SHUTDOWN" || requesting}
-                onClick={() => void shutdown()}
-              >
-                {requesting ? t("admin.srv.requesting") : t("admin.srv.pw.shutdownNow")}
-              </button>
-            </div>
-          </>
-        )}
-      </Modal>
-    </>
-  );
-}
-
-function powerStatusText(status: PowerStatus | "error" | null): string {
-  if (status === null) return t("admin.srv.pw.loading");
-  if (status === "error") return t("admin.srv.pw.failed");
-  if (status.shouldShutdown && status.reason === "manual") return t("admin.srv.pw.pending");
-  return status.enabled
-    ? t("admin.srv.pw.autoEnabled", { idle: status.idleMinutes ?? 0, now: Math.floor((status.idleSeconds ?? 0) / 60) })
-    : t("admin.srv.pw.manualDesc");
 }

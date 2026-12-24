@@ -67,7 +67,13 @@ function makeHost({ disabled = [], adult = [], catalogue = {}, shows = {}, libra
       } else if (/INSERT INTO provider_title_snapshots/.test(sql)) {
         snapshots.set(`${p[0]}|${p[1]}`, { kind: p[2], title: p[3], original_title: p[4], year: p[5], imdb_id: p[6] });
       } else if (/INSERT INTO provider_title_map/.test(sql)) {
-        maps.set(`${p[0]}|${p[1]}|${p[2]}`, { backup_show_id: p[3], score: p[4], at: Date.now() });
+        const k = `${p[0]}|${p[1]}|${p[2]}`;
+        const isManual = /manual\s*=\s*TRUE/i.test(sql) || /,\s*TRUE\)/.test(sql);
+        // automatic upserts never overwrite a pinned row (WHERE manual = FALSE)
+        if (!isManual && maps.get(k)?.manual) return { rows: [] };
+        maps.set(k, { backup_show_id: p[3], score: p[4], at: Date.now(), manual: isManual });
+      } else if (/DELETE FROM provider_title_map/.test(sql)) {
+        maps.delete(`${p[0]}|${p[1]}|${p[2]}`);
       }
       return { rows: [] };
     },
@@ -79,7 +85,7 @@ function makeHost({ disabled = [], adult = [], catalogue = {}, shows = {}, libra
       if (/FROM provider_title_snapshots/.test(sql)) return snapshots.get(`${p[0]}|${p[1]}`) ?? null;
       if (/FROM provider_title_map/.test(sql)) {
         const m = maps.get(`${p[0]}|${p[1]}|${p[2]}`);
-        return m ? { backup_show_id: m.backup_show_id, score: m.score, age_ms: Date.now() - m.at } : null;
+        return m ? { backup_show_id: m.backup_show_id, score: m.score, manual: !!m.manual, age_ms: Date.now() - m.at } : null;
       }
       return null;
     },
@@ -90,6 +96,11 @@ function makeHost({ disabled = [], adult = [], catalogue = {}, shows = {}, libra
           .sort()
           .slice(0, p[1])
           .map((show_id) => ({ show_id }));
+      }
+      if (/FROM provider_title_map\s+WHERE backup_provider/.test(sql)) {
+        return [...maps.entries()]
+          .filter(([k, m]) => k.split("|")[2] === p[0] && m.backup_show_id === p[1])
+          .map(([k]) => ({ provider: k.split("|")[0], show_id: k.split("|")[1] }));
       }
       return [];
     },
@@ -229,6 +240,66 @@ await test("captured names are what lets a blocked source's title be resolved on
   // the earlier miss is negative-cached; clear it as a real admin retry would after the TTL
   t.maps.clear();
   assert.equal((await svc.resolveShow("a", "a-1"))?.show.id, "b-1");
+});
+
+await test("a manual pick beats the automatic match and survives a re-resolve", async () => {
+  const t = makeHost({
+    disabled: ["a"],
+    catalogue: { b: [tv("b-1", "Attack on Titan")] },
+    shows: { "b:b-1": tv("b-1", "Attack on Titan"), "b:b-7": tv("b-7", "Shingeki no Kyojin") },
+  });
+  const svc = new ProviderFallbackService(t.host);
+  await svc.set("a", "b");
+  await svc.snapshot("a", tv("a-1", "Attack on Titan"));
+  assert.equal((await svc.resolveShow("a", "a-1"))?.show.id, "b-1");
+
+  await svc.setMapping("a", "a-1", "b-7");
+  t.maps.get("a|a-1|b").at -= 60 * 60 * 1000;
+  const before = t.searches();
+  assert.equal((await svc.resolveShow("a", "a-1"))?.show.id, "b-7");
+  assert.equal(t.searches(), before, "a pin is never re-searched");
+});
+
+await test("a manual 'no equivalent' is final; reset returns to automatic matching", async () => {
+  const t = makeHost({
+    disabled: ["a"],
+    catalogue: { b: [tv("b-1", "Attack on Titan")] },
+    shows: { "b:b-1": tv("b-1", "Attack on Titan") },
+  });
+  const svc = new ProviderFallbackService(t.host);
+  await svc.set("a", "b");
+  await svc.snapshot("a", tv("a-1", "Attack on Titan"));
+  await svc.setMapping("a", "a-1", null);
+  t.maps.get("a|a-1|b").at -= 60 * 60 * 1000; // older than the negative TTL
+  assert.equal(await svc.resolveShow("a", "a-1"), null);
+  assert.equal(t.searches(), 0);
+
+  await svc.clearMapping("a", "a-1");
+  assert.equal((await svc.resolveShow("a", "a-1"))?.show.id, "b-1");
+});
+
+await test("counterpart: a configured pair is found both ways, enabled or not", async () => {
+  const t = makeHost({
+    catalogue: { b: [tv("b-1", "Attack on Titan")] },
+    shows: { "b:b-1": tv("b-1", "Attack on Titan") },
+  });
+  const svc = new ProviderFallbackService(t.host);
+  assert.equal(await svc.counterpart("a", "a-1"), null, "no backup configured");
+  await svc.set("a", "b");
+  await svc.snapshot("a", tv("a-1", "Attack on Titan"));
+  assert.deepEqual(await svc.counterpart("a", "a-1"), { provider: "b", showId: "b-1" });
+  assert.deepEqual(await svc.counterpart("b", "b-1"), { provider: "a", showId: "a-1" });
+  assert.equal(await svc.counterpart("b", "b-9"), null);
+  assert.equal(await svc.counterpart("c", "c-1"), null);
+});
+
+await test("setMapping rejects a backup id that doesn't exist and needs a configured backup", async () => {
+  const t = makeHost({ disabled: ["a"] });
+  const svc = new ProviderFallbackService(t.host);
+  await assert.rejects(svc.setMapping("a", "a-1", "b-1"), FallbackConfigError);
+  await svc.set("a", "b");
+  await assert.rejects(svc.setMapping("a", "a-1", "nope"), FallbackConfigError);
+  assert.equal(t.maps.size, 0);
 });
 
 if (failures) {

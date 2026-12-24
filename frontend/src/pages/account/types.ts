@@ -130,14 +130,6 @@ export interface ClientVersionSettings {
   apkVersion?: string | null;
 }
 
-export interface PowerStatus {
-  shouldShutdown?: boolean;
-  reason?: string | null;
-  enabled?: boolean;
-  idleMinutes?: number;
-  idleSeconds?: number;
-}
-
 export interface VersionInfo {
   server: { version: string; commit: string; builtAt?: string | null };
   api: { version: number };

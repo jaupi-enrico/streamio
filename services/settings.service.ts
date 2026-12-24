@@ -32,12 +32,6 @@ const DEFAULT_SYNC_SETTINGS = {
   intervalMinutes: 15,
 };
 
-const DEFAULT_POWER_SETTINGS = {
-  enabled: false,
-  idleMinutes: 60,
-  minUptimeMinutes: 30,
-};
-
 // What a native client is told about its own versioning, served publicly by
 // /api/version. `minSupported` is the contract: below it, a client can no
 // longer talk to this server correctly and must update. Defaults come from
@@ -234,45 +228,6 @@ export class SettingsService {
     await this.db.query(
       `INSERT INTO app_settings (key, value)
        VALUES ('sync', $1)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-      [JSON.stringify(next)],
-    );
-    return next;
-  }
-
-  // ── Power / auto-shutdown settings (app-wide) ─────────────────
-
-  async getPowerSettings(): Promise<{
-    enabled: boolean;
-    idleMinutes: number;
-    minUptimeMinutes: number;
-  }> {
-    const row = await this.db.one<{ value: any }>(
-      `SELECT value FROM app_settings WHERE key = 'power'`,
-    );
-    if (!row) return { ...DEFAULT_POWER_SETTINGS };
-    return { ...DEFAULT_POWER_SETTINGS, ...row.value };
-  }
-
-  async setPowerSettings(updates: {
-    enabled?: boolean;
-    idleMinutes?: number;
-    minUptimeMinutes?: number;
-  }): Promise<{
-    enabled: boolean;
-    idleMinutes: number;
-    minUptimeMinutes: number;
-  }> {
-    const current = await this.getPowerSettings();
-    const next = { ...current };
-    if (updates.enabled !== undefined) next.enabled = updates.enabled;
-    if (updates.idleMinutes !== undefined)
-      next.idleMinutes = updates.idleMinutes;
-    if (updates.minUptimeMinutes !== undefined)
-      next.minUptimeMinutes = updates.minUptimeMinutes;
-    await this.db.query(
-      `INSERT INTO app_settings (key, value)
-       VALUES ('power', $1)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [JSON.stringify(next)],
     );

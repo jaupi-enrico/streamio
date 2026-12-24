@@ -11,8 +11,7 @@ polls the app for a pending update, and carries it out.
   (secret-gated) saying whether an update should be installed and which release tag to install.
 - This updater is the only thing that ever runs `git checkout` / `docker compose build`.
 
-It's the same split as [`../power-controller`](../power-controller/README.md), which is the
-established pattern here for "the app decides, the host acts".
+It's the usual split here: "the app decides, the host acts".
 
 ## What an update actually does
 
@@ -82,8 +81,8 @@ semver is higher than the running build's. Tag releases `v0.3.0` (or `0.3.0`) an
 
 ## Running it continuously
 
-This process needs to keep running on the host across reboots, same as
-[`../power-controller`](../power-controller/README.md). Pick whatever fits your OS.
+This process needs to keep running on the host across reboots, like any host-side
+agent. Pick whatever fits your OS.
 
 ### Linux (systemd)
 

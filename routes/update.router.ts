@@ -4,7 +4,7 @@ import { secretMatches } from "../auth/secrets.js";
 
 // Host-facing endpoints polled by the external updater (see updater/),
 // authenticated with a shared secret rather than user auth — same shape as
-// power.router.ts, and for the same reason: no logged-in user is involved,
+// usage.router.ts, and for the same reason: no logged-in user is involved,
 // and the caller lives outside Docker because it has to rebuild and restart
 // the very container this code runs in.
 export function createUpdateRouter(updateService: UpdateService): Router {

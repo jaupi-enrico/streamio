@@ -2,7 +2,7 @@
 //
 // Decides whether this install is behind the latest published release, and
 // flags updates for the host-side updater/ process to carry out. Same split
-// as idle-shutdown.service.ts / power-controller: the app runs inside a
+// as the host-side power agent (server-up): the app runs inside a
 // container and cannot rebuild or restart the stack it is part of, so all it
 // does here is policy — check, decide, record. updater/ polls
 // /internal/update/status and does the actual `git fetch` + `docker compose
@@ -17,7 +17,7 @@ const MANUAL_UPDATE_KEY = "update:manual";
 // Long enough that a poll loop doesn't hammer GitHub's rate limit, short
 // enough that a fresh release is picked up within the hour.
 const RELEASE_CACHE_TTL_SECONDS = 1_800;
-// Mirrors the power flow: a manual request that the updater never picks up
+// Same shape as a manual request flag: a manual request that the updater never picks up
 // (host watcher down) expires instead of latching forever.
 const MANUAL_UPDATE_TTL_SECONDS = 1_800;
 

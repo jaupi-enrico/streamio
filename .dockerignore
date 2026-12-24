@@ -11,7 +11,5 @@ tests
 docker-compose*.yml
 
 # Host-side helpers and the local-only reverse proxy: not part of the image.
-power-controller
-login-checker
 updater
 redirect

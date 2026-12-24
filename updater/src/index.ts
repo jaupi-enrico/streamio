@@ -1,6 +1,6 @@
 // updater — host-side self-update watcher.
 //
-// Runs directly on the machine (not in Docker, like power-controller/): the
+// Runs directly on the machine (not in Docker, like server-up's host agent): the
 // app container can decide "a newer release exists and should be installed",
 // but it cannot check out that release and rebuild the very image it is
 // running from. This process is the other half — it polls the app, and when

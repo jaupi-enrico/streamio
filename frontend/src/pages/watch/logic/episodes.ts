@@ -99,9 +99,69 @@ export interface ProgressEntry {
   completed: boolean;
   progress_seconds: number;
   duration_seconds: number | null;
+  /** When this row was last written; used to pick the newer side of a backup pair. */
+  watched_at?: string | null;
 }
 
 export type ProgressMap = ReadonlyMap<string, ProgressEntry>;
+
+/** A progress row with the label it was recorded under ("S1E2"). */
+export type LabelledProgress = ProgressEntry & { episode_label?: string | null };
+
+/** True when `a` is a strictly later timestamp than `b`; false if either is missing/invalid. */
+export function isNewer(a?: string | null, b?: string | null): boolean {
+  const x = a ? Date.parse(a) : NaN;
+  const y = b ? Date.parse(b) : NaN;
+  return Number.isFinite(x) && Number.isFinite(y) && x > y;
+}
+
+/**
+ * Adds the other side of a backup pair's progress to the backup's map. Episode ids differ
+ * between the two, but "S{season}E{episode}" doesn't, so each source row is
+ * translated through its label to the backup episode with that number. A row
+ * with no label, or none matching, is skipped. When both sides have an entry
+ * the one watched more recently wins (the map's own on a tie or a missing
+ * timestamp). Returns how many were taken from `sourceRows`.
+ */
+export function overlayProgress(
+  map: Map<string, ProgressEntry>,
+  sourceRows: readonly LabelledProgress[],
+  episodes: readonly Pick<EpisodeCard, "id" | "seasonNum" | "episodeNum">[],
+): number {
+  const byLabel = new Map<string, string>();
+  const byNumber = new Map<string, string[]>();
+  for (const ep of episodes) {
+    byLabel.set(episodeLabel(ep).toUpperCase(), ep.id);
+    const n = String(ep.episodeNum);
+    byNumber.set(n, [...(byNumber.get(n) ?? []), ep.id]);
+  }
+  let carried = 0;
+  for (const row of sourceRows) {
+    const label = row.episode_label?.trim().toUpperCase();
+    if (!label) continue;
+    let id = byLabel.get(label);
+    if (!id) {
+      // Sources number seasons differently (S1E3 here, S?E3 there — one has no
+      // season number at all). Fall back to the episode number alone, but only
+      // when it names exactly one episode of this show.
+      const num = /^S[^E]*E(\d+)$/.exec(label)?.[1];
+      const same = num ? byNumber.get(num) : undefined;
+      if (same?.length === 1) id = same[0];
+    }
+    if (!id) continue;
+    const own = map.get(id);
+    if (own && !isNewer(row.watched_at, own.watched_at)) continue;
+    map.set(id, {
+      episode_id: id,
+      completed: row.completed,
+      progress_seconds: row.progress_seconds,
+      duration_seconds: row.duration_seconds,
+      watched_at: row.watched_at ?? null,
+    });
+    carried++;
+  }
+  return carried;
+}
 
 /**
  * "completed", "in-progress" (past the same >10s mark resume uses) or "".

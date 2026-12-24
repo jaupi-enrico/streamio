@@ -50,7 +50,7 @@ content. What you upload is what your server serves.
 | **Watch parties** | Create a room, share a 6-character code, and watch in sync with friends — play/pause/seek/episode changes mirror live over WebSocket. |
 | **Chromecast, done right** | A custom CAF receiver handles demuxed HLS audio/video correctly, where the default Cast receiver falls over. |
 | **Multi-server sync** | Run more than one Streamio instance? Watchlist, favorites, ratings, history and follows merge across them, matched by account email. |
-| **Power-aware self-hosting** | Optional idle auto-shutdown with a companion host-side power controller, so your box only runs while someone's actually watching. |
+| **Power-aware self-hosting** | Reports real usage to [server-up](docs/features.md#usage-reporting-for-server-up), which stops idle services and powers the box off when nobody's watching. |
 | **Updates that don't hurt** | Migrations apply automatically at boot, builds report their own version, and native clients get a version gate — with optional one-click self-update from GitHub releases. |
 
 See [**Features**](docs/features.md) for the deep dive on sync, casting, watch parties, and
@@ -104,8 +104,6 @@ Three more pieces run **on the host itself**, not in Docker, each with its own s
 | Subproject | Purpose |
 |---|---|
 | [`updater/`](updater/README.md) | Installs self-triggered updates from GitHub releases |
-| [`power-controller/`](power-controller/README.md) | Powers the host off after idle time |
-| [`login-checker/`](login-checker/README.md) | Presence beacon so `power-controller` doesn't shut down under an active user |
 
 ## Tech Stack
 

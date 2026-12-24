@@ -1,4 +1,4 @@
-import { FallbackConfigError } from "../services/provider-fallback.service.js";
+import { FallbackConfigError, type IssueFilter } from "../services/provider-fallback.service.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -15,14 +15,12 @@ import type { Redis } from "../database/redis.js";
 import { APK_DIR, APK_PATH } from "../services/apk-storage.js";
 import { appBaseUrl } from "../version.js";
 import type { Database } from "../database/db.js";
-import type { IdleShutdownService } from "../services/idle-shutdown.service.js";
 import type { UpdateService } from "../services/update.service.js";
 import type { WebPlatformHandler } from "../PlatformHandler.js";
 
 export function createSettingsRouter(
   db: Database,
   redis: Redis,
-  idleShutdownService: IdleShutdownService,
   updateService: UpdateService,
   platformHandler: WebPlatformHandler,
 ): Router {
@@ -152,41 +150,6 @@ export function createSettingsRouter(
       intervalMinutes: interval_minutes,
     });
     res.json(settings);
-  });
-
-  // ── Power / auto-shutdown ──────────────────────────────────
-
-  router.get("/power", async (_req: Request, res: Response) => {
-    const settings = await service.getPowerSettings();
-    res.json(settings);
-  });
-
-  router.put("/power", async (req: Request, res: Response) => {
-    const { enabled, idle_minutes, min_uptime_minutes } = req.body;
-    const settings = await service.setPowerSettings({
-      enabled,
-      idleMinutes: idle_minutes,
-      minUptimeMinutes: min_uptime_minutes,
-    });
-    res.json(settings);
-  });
-
-  router.get("/power/status", async (_req: Request, res: Response) => {
-    const status = await idleShutdownService.getStatus();
-    res.json(status);
-  });
-
-  // Requests a shutdown — the app itself can't power off the host (it runs
-  // in a container), it only flags the request for the host-side
-  // power-controller to pick up and act on.
-  router.post("/power/shutdown", async (req: Request, res: Response) => {
-    await idleShutdownService.requestManualShutdown(req.user!.email);
-    res.json({ message: "Shutdown requested." });
-  });
-
-  router.post("/power/shutdown/cancel", async (_req: Request, res: Response) => {
-    await idleShutdownService.cancelManualShutdown();
-    res.json({ message: "Shutdown request cancelled." });
   });
 
   // ── Client version policy ──────────────────────────────────
@@ -336,6 +299,92 @@ export function createSettingsRouter(
       active: platformHandler.fallback.backupFor(slug) !== null,
       ...(await platformHandler.fallback.status(slug)),
     });
+  });
+
+  // Fixing inconsistencies: list titles whose stand-in needs a look, search
+  // the backup, pin or reset a match by hand.
+  const param = (v: string | string[] | undefined): string => (Array.isArray(v) ? v[0]! : (v ?? ""));
+  const fallbackErr = (res: Response, err: unknown): void => {
+    if (err instanceof FallbackConfigError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    throw err;
+  };
+
+  router.get("/providers/:slug/backup/issues", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    const filter = String(req.query.filter ?? "unmatched") as IssueFilter;
+    try {
+      res.json(
+        await platformHandler.fallback.listIssues(slug, {
+          filter,
+          page: Number(req.query.page) || 1,
+          q: typeof req.query.q === "string" ? req.query.q : "",
+        }),
+      );
+    } catch (err) {
+      fallbackErr(res, err);
+    }
+  });
+
+  router.get("/providers/:slug/backup/search", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    try {
+      const results = await platformHandler.fallback.searchBackup(
+        slug,
+        typeof req.query.q === "string" ? req.query.q : "",
+        typeof req.query.showId === "string" ? req.query.showId : undefined,
+      );
+      res.json({ results });
+    } catch (err) {
+      fallbackErr(res, err);
+    }
+  });
+
+  router.put("/providers/:slug/backup/map", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    const { showId, backupShowId } = req.body ?? {};
+    if (typeof showId !== "string" || !showId) {
+      res.status(400).json({ error: "showId is required" });
+      return;
+    }
+    if (backupShowId !== null && typeof backupShowId !== "string") {
+      res.status(400).json({ error: "backupShowId must be a string or null" });
+      return;
+    }
+    try {
+      await platformHandler.fallback.setMapping(slug, showId, backupShowId || null);
+      res.json({ slug, showId, backupShowId: backupShowId || null });
+    } catch (err) {
+      fallbackErr(res, err);
+    }
+  });
+
+  router.delete("/providers/:slug/backup/map/:showId", async (req: Request, res: Response) => {
+    const slug = param(req.params.slug);
+    if (!platformHandler.getProviderByName(slug)) {
+      res.status(404).json({ error: "Unknown provider" });
+      return;
+    }
+    try {
+      await platformHandler.fallback.clearMapping(slug, param(req.params.showId));
+      res.json({ slug, showId: param(req.params.showId) });
+    } catch (err) {
+      fallbackErr(res, err);
+    }
   });
 
   router.post("/providers/:slug/clear-cache", async (req: Request, res: Response) => {

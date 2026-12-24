@@ -443,6 +443,14 @@ export function createAccountRouter(
     res.json(rows);
   });
 
+  // The same title on the other side of a configured backup pair (either
+  // direction, source enabled or not), so the watch page can share progress.
+  router.get("/history/counterpart/:provider/:showId", async (req: Request, res: Response) => {
+    res.json(
+      await platformHandler.fallback.counterpart(String(req.params.provider), String(req.params.showId)),
+    );
+  });
+
   router.post("/history/progress/", async (req, res) => {
     const { provider, showId, episodeId } = req.body;
     if (!provider || !showId) {
