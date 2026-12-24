@@ -62,7 +62,7 @@
     "postcss": "^8.5.28",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router": "^8.4.0",
+    "react-router": "^8.5.1",
     "ts-node-dev": "^2.0.0",
     "tsc-alias": "^1.8.17",
     "typescript": "^6.0.3",
